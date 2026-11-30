@@ -39,6 +39,12 @@ const $toast = useToast()
 // 网盘平台顺序：与后端 NetdiskPlatform 枚举一致，用于按平台覆盖并发参数。
 const netdiskPlatformKeys = ['quark', 'uc', 'pan139', 'pan123', 'pan115', 'guangya', 'baidu', 'xunlei'] as const
 
+// 网盘下载器按平台覆盖的并发参数；初始化时已保证对象存在，这里只做类型收敛。
+const platformThreads = computed(() => (downloaderInfo.value.config.platform_threads ?? {}) as Record<string, number>)
+const platformMaxTasks = computed(
+  () => (downloaderInfo.value.config.platform_max_tasks ?? {}) as Record<string, number>,
+)
+
 // 表单
 const downloaderForm = ref()
 
@@ -571,7 +577,7 @@ onMounted(() => {
                 <VCol cols="4" class="text-body-2">{{ t(`torrent.netdiskPlatform.${platform}`) }}</VCol>
                 <VCol cols="4">
                   <VTextField
-                    v-model.number="downloaderInfo.config.platform_threads[platform]"
+                    v-model.number="platformThreads[platform]"
                     type="number"
                     min="1"
                     max="512"
@@ -582,7 +588,7 @@ onMounted(() => {
                 </VCol>
                 <VCol cols="4">
                   <VTextField
-                    v-model.number="downloaderInfo.config.platform_max_tasks[platform]"
+                    v-model.number="platformMaxTasks[platform]"
                     type="number"
                     min="1"
                     max="64"
@@ -634,12 +640,7 @@ onMounted(() => {
               />
             </VCol>
             <VCol cols="12">
-              <VAlert
-                variant="tonal"
-                color="info"
-                density="compact"
-                :text="t('downloader.netdiskPlatformLimitHint')"
-              />
+              <VAlert variant="tonal" color="info" density="compact" :text="t('downloader.netdiskPlatformLimitHint')" />
             </VCol>
           </VRow>
           <VRow v-else>

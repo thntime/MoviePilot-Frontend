@@ -182,6 +182,15 @@ export default {
     },
   },
   subscriptionActivity: {
+    loadDayMore: 'Load more activity for this day',
+    dayEmpty: 'No subscription activity for this day',
+    dayEnd: 'No more subscription activity for this day',
+    legacyPaging: 'Your backend does not support daily viewing. Use the original pagination mode.',
+    useLegacyPaging: 'Use original pagination',
+    specificDate: 'Specific date',
+    dateFilterUpgrade: 'Your backend does not support exact date filtering. Upgrade the backend to use it.',
+    expandAll: 'Expand all',
+    collapseAll: 'Collapse all',
     submissionType: 'Submission type',
     downloadSummary: 'Initial downloads: {initial} · Upgrades: {upgrade} (full-season: {full})',
     downloadType: {
@@ -209,7 +218,6 @@ export default {
     'dateFilter': 'Date range',
     'allEvents': 'All events',
     'recentDays': 'Last {count} days',
-    'allTime': 'All time',
     'today': 'Today',
     'yesterday': 'Yesterday',
     'totalEpisodes': '{count} episodes',
@@ -888,7 +896,8 @@ export default {
     tierAi: 'AI verified',
     tierSystem: 'System verified',
     emptyTitle: 'Nothing to review',
-    emptyDescription: 'Every finished download goes through the content check; both passed and failed ones show up here',
+    emptyDescription:
+      'Every finished download goes through the content check; both passed and failed ones show up here',
     emptyFilteredTitle: 'No records in this status',
     emptyFilteredDescription: 'Try another status filter',
   },
@@ -4254,9 +4263,11 @@ export default {
       downloadSubtitle: 'Download Site Subtitles',
       downloadSubtitleHint: 'Check if site resources have separate subtitle files and download them automatically',
       netdiskShortDramaMaxDuration: 'Netdisk short drama duration threshold (seconds)',
-      netdiskShortDramaMaxDurationHint: 'Filtered as a short drama when the average episode duration and size are both below their thresholds',
+      netdiskShortDramaMaxDurationHint:
+        'Filtered as a short drama when the average episode duration and size are both below their thresholds',
       netdiskShortDramaMaxSize: 'Netdisk short drama size threshold (MB)',
-      netdiskShortDramaMaxSizeHint: 'Filtered as a short drama when the average episode size and duration are both below their thresholds',
+      netdiskShortDramaMaxSizeHint:
+        'Filtered as a short drama when the average episode size and duration are both below their thresholds',
       mediaSource: 'Media Search Data Source',
       mediaSourceHint: 'Data sources and sorting used when searching for media information',
       filterRuleGroupHint: 'Filter results by selected filter rule groups when searching for media information',
@@ -5346,8 +5357,7 @@ export default {
       airSearchMinute: 'Minute',
       airSearchRetryMinutes: 'Retry interval (minutes)',
       airSearchRetryHint: 'Retry this often inside the window. Defaults to 15.',
-      airSearchTimeHint:
-        'Scheduled search starts only after this time on the air date; uses the server local clock.',
+      airSearchTimeHint: 'Scheduled search starts only after this time on the air date; uses the server local clock.',
       airSearchTimeInvalid: 'Enter a time between 00:00 and 23:59',
       airSearchWeekdays: 'Fallback weekdays',
       airSearchWeekdaysHint:
@@ -6294,7 +6304,8 @@ export default {
     storagePath: 'Storage Path',
     downloadPath: 'Download Path',
     netdiskThreads: 'Connections per File',
-    netdiskThreadsHint: 'Concurrent connections per file; total connections ≈ concurrent files × this value. Default 32, range 1-512',
+    netdiskThreadsHint:
+      'Concurrent connections per file; total connections ≈ concurrent files × this value. Default 32, range 1-512',
     netdiskMaxTasks: 'Concurrent files',
     netdiskMaxTasksHint: 'Number of files downloaded concurrently in one task. Default 3, range 1-64',
     netdiskRateLimit: 'Global Speed Limit',
@@ -6302,12 +6313,16 @@ export default {
     netdiskPreempt: 'Slow Connection Preemption',
     netdiskPreemptHint: 'Automatically preempt chunk connections that stay slow for a long time',
     netdiskMultiSource: 'Multi-Account Sources',
-    netdiskMultiSourceHint: 'When enabled, each account provides one direct link per file and chunks rotate across sources',
+    netdiskMultiSourceHint:
+      'When enabled, each account provides one direct link per file and chunks rotate across sources',
     netdiskTransferFirst: 'Transfer First',
-    netdiskTransferFirstHint: 'When enabled, files are transferred to your own cloud drive before downloading. More stable but uses cloud drive space; off by default',
-    netdiskPlatformLimitHint: 'Per-platform concurrency caps apply: Thunder is fixed at 8, other platforms allow up to 512; values above the cap are clamped',
+    netdiskTransferFirstHint:
+      'When enabled, files are transferred to your own cloud drive before downloading. More stable but uses cloud drive space; off by default',
+    netdiskPlatformLimitHint:
+      'Per-platform concurrency caps apply: Thunder is fixed at 8, other platforms allow up to 512; values above the cap are clamped',
     netdiskPlatformOverrides: 'Per-platform Overrides',
-    netdiskPlatformOverridesHint: 'Leave blank to use the defaults above; Thunder tasks are capped at 8 total connections',
+    netdiskPlatformOverridesHint:
+      'Leave blank to use the defaults above; Thunder tasks are capped at 8 total connections',
     netdiskThreadsShort: 'Connections per File',
     netdiskMaxTasksShort: 'Concurrent Files',
   },
@@ -6347,7 +6362,8 @@ export default {
       tokenRefresh: 'Token Refresh',
       supported: 'Supported',
       unsupported: 'Not supported',
-      refreshUnsupportedHint: 'This platform does not support token refresh. If the login expires, edit the account and update its credentials.',
+      refreshUnsupportedHint:
+        'This platform does not support token refresh. If the login expires, edit the account and update its credentials.',
       requiredKeys: 'Required Credential Fields',
       loginPage: 'Platform Login Page',
       deleteHint: 'After deletion, downloads using this account will fall back to other accounts on the same platform',
@@ -6428,8 +6444,7 @@ export default {
     addFailed: 'Failed to add account',
     updateSuccess: 'Account {name} updated',
     updateFailed: 'Failed to update account {name}',
-    deleteConfirm:
-      'Delete account {name}? Downloads using this account will fall back to other accounts.',
+    deleteConfirm: 'Delete account {name}? Downloads using this account will fall back to other accounts.',
     deleteSuccess: 'Account {name} deleted',
     deleteFailed: 'Failed to delete account {name}',
     probeSuccess: 'Account {name} passed the check',

@@ -331,7 +331,7 @@ describe('DownloadingCard display and pause state', () => {
     const image = container.querySelector<HTMLImageElement>('img')
 
     expect(image?.src).toContain('system/cache/image?url=')
-    expect(image?.src).toContain(encodeURIComponent(downloading().media.poster))
+    expect(image?.src).toContain(encodeURIComponent(downloading().media.poster!))
   })
 
   it('hides a failed poster and retries when the task receives a new poster', async () => {
@@ -494,7 +494,12 @@ describe('DownloadingCard netdisk source and failure state', () => {
 
   it('keeps the failure reason in a tooltip so cards keep the same height', async () => {
     const { container } = await renderCard(
-      downloading({ state: 'error', error: '分片 3 重试次数超限：连接超时', netdisk_platform: 'quark', share_code: 'abc123' }),
+      downloading({
+        state: 'error',
+        error: '分片 3 重试次数超限：连接超时',
+        netdisk_platform: 'quark',
+        share_code: 'abc123',
+      }),
     )
 
     expect(screen.getByText('下载失败')).toBeInTheDocument()
