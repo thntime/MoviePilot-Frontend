@@ -48,6 +48,7 @@ def test_previous_tag_excludes_current_future_and_other_major(monkeypatch) -> No
     monkeypatch.setattr(release_notes, "command", lambda *_: "v2.9.9\nv3.1.2\nv3.1.2-1\nv3.1.3\nv3.1.4\nv3.1.3-beta.1\n")
     assert release_notes.previous_tag("v3.1.3") == "v3.1.2-1"
     assert release_notes.previous_tag("v3.1.2-2") == "v3.1.2-1"
+    assert release_notes.previous_tag("v3.1.3.0") == "v3.1.2-1"
     assert release_notes.previous_tag("v3.0.0") is None
 
 
