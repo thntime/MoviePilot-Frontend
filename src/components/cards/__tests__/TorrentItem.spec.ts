@@ -370,4 +370,16 @@ describe('TorrentItem display and interactions', () => {
     expect(mobileItem).toHaveClass('app-hover-lift-card', 'mb-2', 'rounded')
     expect(mobileItem).not.toHaveClass('torrent-item--desktop', 'no-blur')
   })
+
+  it('marks a manually added resource with the custom badge', async () => {
+    await renderItem(createContext({ torrent: { labels: ['custom'], site_name: '自定义资源' } }))
+
+    expect(await screen.findByTestId('custom-resource-badge')).toHaveTextContent('自定义')
+  })
+
+  it('does not mark regular site resources as custom', async () => {
+    await renderItem(createContext())
+
+    expect(screen.queryByTestId('custom-resource-badge')).not.toBeInTheDocument()
+  })
 })

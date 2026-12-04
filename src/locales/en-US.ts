@@ -2210,6 +2210,19 @@ export default {
     aiRecommendFilterOutOfScope:
       'The filtered results all come from loaded additional pages; AI recommendation currently covers only the first search results.',
     refreshSearch: 'Re-search',
+    customResource: {
+      addResource: 'Add resource',
+      title: 'Add a netdisk resource',
+      urlLabel: 'Share link',
+      urlPlaceholder: 'Paste a netdisk share link, e.g. https://pan.quark.cn/s/…',
+      passwordLabel: 'Access code (optional)',
+      parse: 'Parse',
+      add: 'Add',
+      urlRequired: 'Enter a netdisk share link',
+      parseFailed: 'Failed to parse the share link',
+      added: 'Custom resource added: {title}',
+      badge: 'Custom',
+    },
   },
   browse: {
     actor: 'Actor/Artist',

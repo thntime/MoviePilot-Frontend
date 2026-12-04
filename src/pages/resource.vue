@@ -7,6 +7,7 @@ import api from '@/api'
 import type { Context, MediaDataSource, SearchDiagnostics, SearchSourcePage, SubtitleInfo } from '@/api/types'
 import TorrentCard from '@/components/cards/TorrentCard.vue'
 import TorrentItem from '@/components/cards/TorrentItem.vue'
+import CustomResourceDialog from '@/components/dialog/CustomResourceDialog.vue'
 import SubtitleCard from '@/components/cards/SubtitleCard.vue'
 import SubtitleItem from '@/components/cards/SubtitleItem.vue'
 import ProgressiveCardGrid from '@/components/misc/ProgressiveCardGrid.vue'
@@ -329,6 +330,41 @@ const enableFilterAnimation = ref(true)
 
 // 原始数据列表（未筛选）
 const rawDataList = ref<Array<Context>>([])
+
+// 手动添加的自定义资源：只在本页面生命周期内保留，刷新即失效。
+const customResourceList = ref<Array<Context>>([])
+const showCustomResourceDialog = ref(false)
+
+/**
+ * 把自定义资源固定放在搜索结果之前，搜索结果本身保持原样。
+ *
+ * @param items 搜索结果
+ * @returns 带自定义资源前缀的展示列表
+ */
+function withCustomResources(items: Array<Context>): Array<Context> {
+  return customResourceList.value.length ? [...customResourceList.value, ...items] : items
+}
+
+/**
+ * 按当前视图重建展示列表：自定义资源始终排在最前面。
+ */
+function applyCustomResources() {
+  if (showingAiResults.value) return
+  rawDataList.value = withCustomResources(originalDataList.value)
+  applyFilter()
+}
+
+/**
+ * 添加一条解析成功的手动资源，并立刻插到列表最前面。
+ *
+ * @param context 后端解析出的资源上下文
+ */
+function handleCustomResourceAdded(context: Context) {
+  customResourceList.value = [context, ...customResourceList.value]
+  // 智能推荐视图只展示推荐结果，切回原始结果时再带上这条资源。
+  if (!showingAiResults.value) applyCustomResources()
+  toast.success(t('resource.customResource.added', { title: context.torrent_info?.title || '' }))
+}
 
 // 原始字幕数据列表
 const rawSubtitleDataList = ref<Array<SubtitleInfo>>([])
@@ -788,7 +824,7 @@ function updateSearchProgress(eventData: Record<string, unknown>, flushNow: bool
 // 设置流式搜索结果
 function setStreamResults(items: Context[], append: boolean = false) {
   clearStreamPreviewState()
-  rawDataList.value = items
+  rawDataList.value = withCustomResources(items)
   rawSubtitleDataList.value = []
   originalDataList.value = items
   if (!progressActive.value) {
@@ -1311,7 +1347,7 @@ async function switchToOriginalResults() {
   }
 
   // 切换数据
-  rawDataList.value = [...originalDataList.value]
+  rawDataList.value = withCustomResources(originalDataList.value)
   showingAiResults.value = false
   console.log('已切换到原始结果')
 
@@ -1368,7 +1404,12 @@ async function sendInitialRequest(force: boolean = false): Promise<boolean> {
     if (hasFilters) {
       // TODO: AI 推荐只覆盖首次搜索结果（后端缓存的第一页），续页追加的资源未纳入推荐，
       // 因此只发送首次结果范围内的筛选索引；续页结果如何参与推荐留待后续处理。
-      const indices = torrentFilter.getFilteredIndices().filter(index => index < firstSearchResultCount())
+      // 自定义资源排在搜索结果之前，映射回后端索引前先减去它们的偏移量。
+      const customCount = showingAiResults.value ? 0 : customResourceList.value.length
+      const indices = torrentFilter
+        .getFilteredIndices()
+        .filter(index => index >= customCount && index - customCount < firstSearchResultCount())
+        .map(index => index - customCount)
       if (!indices.length) {
         // 空索引会被后端当作“不筛选”，因此不能发送。
         toast.warning(t('resource.aiRecommendFilterOutOfScope'))
@@ -1692,6 +1733,14 @@ useNativePageHeader({
       action: loadNextPage,
     },
     {
+      title: t('resource.customResource.addResource'),
+      icon: 'mdi-plus-box-outline',
+      show: showResultHeader.value && !isSubtitleSearch.value && canSearch.value,
+      action: () => {
+        showCustomResourceDialog.value = true
+      },
+    },
+    {
       title: t('resource.aiRecommend'),
       icon: 'mdi-check-decagram-outline',
       show:
@@ -1833,6 +1882,26 @@ useNativePageHeader({
             {{ t('resource.loadNextPage') }}
           </VTooltip>
         </IconBtn>
+
+        <!-- 手动添加网盘资源：放在智能推荐左侧，没有搜索结果时也能用 -->
+        <VBtn
+          v-if="!isSubtitleSearch && canSearch"
+          variant="text"
+          color="gray"
+          size="small"
+          height="40"
+          class="custom-resource-btn"
+          data-testid="add-custom-resource"
+          @click="showCustomResourceDialog = true"
+        >
+          <template #prepend>
+            <VIcon icon="mdi-plus-box-outline" size="18" />
+          </template>
+          <span class="ai-action-group__label">{{ t('resource.customResource.addResource') }}</span>
+          <VTooltip activator="parent" location="top">
+            {{ t('resource.customResource.addResource') }}
+          </VTooltip>
+        </VBtn>
 
         <!-- AI操作按钮组 -->
         <div
@@ -2158,6 +2227,12 @@ useNativePageHeader({
     <Teleport to="body" v-if="route.path === '/resource'">
       <VScrollToTopBtn :offset-fab="isRefreshed && !appMode" />
     </Teleport>
+
+    <CustomResourceDialog
+      v-if="showCustomResourceDialog"
+      v-model="showCustomResourceDialog"
+      @added="handleCustomResourceAdded"
+    />
   </div>
 </template>
 

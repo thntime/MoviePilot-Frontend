@@ -47,6 +47,9 @@ const { t } = useI18n()
 // 网盘平台展示名，未知平台回退到原始标识
 const netdiskPlatformName = computed(() => getNetdiskPlatformName(t, torrent.value?.netdisk_platform))
 
+// 手动添加的资源带 custom 标签，用独立徽标与站点资源区分。
+const isCustomResource = computed(() => (torrent.value?.labels || []).includes('custom'))
+
 // 查询站点图标
 async function getSiteIcon(site: number | undefined) {
   if (!site) {
@@ -172,6 +175,16 @@ watch(
       <VListItemTitle class="whitespace-normal">
         <div class="d-flex flex-row flex-wrap align-center mb-2">
           <span class="text-h6 font-weight-semibold me-2 torrent-heading">{{ getTorrentTitle(props.torrent) }}</span>
+          <VChip
+            v-if="isCustomResource"
+            class="chip-custom-resource rounded-sm font-weight-semibold me-2"
+            color="primary"
+            variant="tonal"
+            size="small"
+            data-testid="custom-resource-badge"
+          >
+            {{ t('resource.customResource.badge') }}
+          </VChip>
           <MusicMatchBadge :context="props.torrent" />
           <VChip
             v-if="meta?.season_episode"

@@ -4,7 +4,7 @@ import { DEFAULT_PERMISSIONS } from '@/utils/permission'
 import { createSearchDiagnostics } from '@tests/support/fixtures/searchDiagnostics'
 import { fireEvent, screen, waitFor, within } from '@testing-library/vue'
 import { renderWithProviders } from '@tests/support/render'
-import { defineComponent, nextTick, type ComputedRef } from 'vue'
+import { defineComponent, h, nextTick, type ComputedRef } from 'vue'
 import { NativeLayoutAdapter, nativeChromeActive } from '@/native/layout'
 import { useRoute } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   dynamicButtonOptions: undefined as unknown as { onClick: () => void; show: ComputedRef<boolean> },
   keepAliveRefresh: undefined as unknown as () => Promise<void>,
   toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   useDynamicButton: vi.fn(),
 }))
@@ -56,6 +57,7 @@ vi.mock('@/composables/usePWA', async () => {
 vi.mock('vue-toastification', () => ({
   useToast: () => ({
     error: mocks.toastError,
+    success: mocks.toastSuccess,
     warning: mocks.toastWarning,
   }),
 }))
@@ -167,8 +169,41 @@ const TorrentItemStub = defineComponent({
   template: '<article data-testid="torrent-row">{{ torrent.torrent_info.title }}</article>',
 })
 
-const SubtitleCardStub = defineComponent({
-  props: {
+// 手动添加资源弹窗用桩替代：页面测试只关心「确认后是否插到列表最前面」。
+const CUSTOM_RESOURCE_CONTEXT = {
+  media_info: null,
+  meta_info: { name: '手动添加的资源' },
+  torrent_info: {
+    description: null,
+    download_type: 'netdisk',
+    enclosure: 'https://pan.quark.cn/s/8de221138d08',
+    labels: ['custom'],
+    netdisk_platform: 'quark',
+    site_name: '自定义资源',
+    size: 1024,
+    title: '手动添加的资源',
+  },
+} as unknown as Context
+
+const CustomResourceDialogStub = defineComponent({
+  props: { modelValue: { type: Boolean, default: false } },
+  emits: ['update:modelValue', 'added'],
+  setup(props, { emit }) {
+    return () =>
+      props.modelValue
+        ? h(
+            'button',
+            {
+              'data-testid': 'custom-resource-confirm',
+              'onClick': () => emit('added', CUSTOM_RESOURCE_CONTEXT),
+            },
+            '确认添加自定义资源',
+          )
+        : null
+  },
+})
+
+const SubtitleCardStub = defineComponent({  props: {
     subtitle: { type: Object, required: true },
     mediaSource: String,
     mediaId: String,
@@ -244,6 +279,7 @@ const RefreshButtonStub = defineComponent({
 })
 
 const pageStubs = {
+  CustomResourceDialog: CustomResourceDialogStub,
   IconBtn: RefreshButtonStub,
   LoadingBanner: PassThroughStub,
   ProgressiveCardGrid: ProgressiveCardGridStub,
@@ -1972,5 +2008,39 @@ describe('resource page search flow', () => {
     await fireEvent.click(screen.getAllByRole('button', { name: /智能推荐/ })[0])
 
     await waitFor(() => expect(screen.getByTestId('torrent-filter-bar')).toHaveAttribute('data-sites', 'Site A'))
+  })
+
+  describe('custom resource entry', () => {
+    it('keeps the add-resource entry available when the search has no results', async () => {
+      mocks.apiGet.mockResolvedValueOnce({ data: [], success: true })
+      await renderResource({ path: '/resource', query: { keyword: '无耻之徒', result_type: 'torrent' } })
+      const source = await latestEventSource()
+      finishStream(source, [])
+      await flushAsyncWork()
+
+      const entry = await screen.findByTestId('add-custom-resource')
+      await fireEvent.click(entry)
+
+      expect(await screen.findByTestId('custom-resource-confirm')).toBeInTheDocument()
+    })
+
+    it('inserts a confirmed custom resource before the search results', async () => {
+      mocks.apiGet.mockResolvedValueOnce({ data: [], success: true })
+      await renderResource({ path: '/resource', query: { keyword: '无耻之徒', result_type: 'torrent' } })
+      const source = await latestEventSource()
+      finishStream(source, [createTorrent({ title: '搜索到的资源' })])
+      await flushAsyncWork()
+      await screen.findByText('搜索到的资源')
+
+      await fireEvent.click(screen.getByTestId('add-custom-resource'))
+      await fireEvent.click(await screen.findByTestId('custom-resource-confirm'))
+
+      await waitFor(() => {
+        const cards = screen.getAllByTestId('torrent-card')
+        expect(cards[0]).toHaveTextContent('手动添加的资源')
+        expect(cards[1]).toHaveTextContent('搜索到的资源')
+      })
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringContaining('手动添加的资源'))
+    })
   })
 })
