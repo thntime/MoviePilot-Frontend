@@ -463,4 +463,16 @@ describe('TorrentCard netdisk platform badge', () => {
     expect(badge).toHaveTextContent('天翼云盘')
     expect(badge).not.toHaveTextContent('移动云盘')
   })
+
+  it('marks a manually added resource with the custom badge', async () => {
+    await renderCard(createContext({ torrent: { labels: ['custom'], site_name: '自定义资源' } }))
+
+    expect(await screen.findByTestId('custom-resource-badge')).toHaveTextContent('自定义')
+  })
+
+  it('does not mark regular site resources as custom', async () => {
+    await renderCard(createContext())
+
+    expect(screen.queryByTestId('custom-resource-badge')).not.toBeInTheDocument()
+  })
 })

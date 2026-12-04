@@ -52,6 +52,9 @@ const { t } = useI18n()
 // 网盘平台展示名，未知平台回退到原始标识
 const netdiskPlatformName = computed(() => getNetdiskPlatformName(t, torrent.value?.netdisk_platform))
 
+// 手动添加的资源带 custom 标签，用独立徽标与站点资源区分。
+const isCustomResource = computed(() => (torrent.value?.labels || []).includes('custom'))
+
 // 添加下载成功
 function addDownloadSuccess(url: string) {
   markTorrentDownloaded(url)
@@ -239,6 +242,17 @@ watch(
 
         <!-- 资源标签区 -->
         <div class="d-flex flex-wrap gap-1 mb-2">
+          <!-- 自定义资源徽标 -->
+          <VChip
+            v-if="isCustomResource"
+            class="rounded-sm font-weight-semibold"
+            color="primary"
+            variant="tonal"
+            size="x-small"
+            data-testid="custom-resource-badge"
+          >
+            {{ t('resource.customResource.badge') }}
+          </VChip>
           <!-- 网盘平台徽标 -->
           <VChip
             v-if="netdiskPlatformName"
