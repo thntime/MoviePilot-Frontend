@@ -6195,6 +6195,7 @@ export default {
     pathMapping: '路径映射',
     pathMappingRequired: '路径不能为空',
     pathMappingError: '必须以 / 开头',
+    windowsPathMappingError: '请输入绝对路径，如 /downloads 或 F:\\downloads',
     storagePath: '存储路径',
     downloadPath: '下载路径',
     netdiskThreads: '每文件连接数',
