@@ -5,10 +5,8 @@ on:
   push:
     branches:
       - v3
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - '.github/**'
+    paths:
+      - 'package.json'
 
 permissions:
   contents: write
