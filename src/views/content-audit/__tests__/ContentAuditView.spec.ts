@@ -1,5 +1,5 @@
 import ContentAuditView from '@/views/content-audit/ContentAuditView.vue'
-import { screen, waitFor } from '@testing-library/vue'
+import { fireEvent, screen, waitFor } from '@testing-library/vue'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@tests/support/render'
 import { apiJson } from '@tests/support/msw/response'
@@ -251,17 +251,21 @@ describe('ContentAuditView', () => {
     await waitFor(() => expect(screen.queryByText('斗破苍穹')).not.toBeInTheDocument())
   })
 
-  it('deletes a record and removes it from the list', async () => {
-    const deleted = vi.fn()
+  it('opens the delete dialog with two options and deletes the record only', async () => {
+    const requests: string[] = []
     let calls = 0
     server.use(
       http.get(new URL('history/verify', API_BASE_URL).href, () => {
         calls += 1
         return apiJson(listResponse(calls === 1 ? [auditItem()] : []))
       }),
-      http.post(new URL('history/verify/delete', API_BASE_URL).href, async ({ request }) => {
-        deleted(await request.json())
-        return apiJson({ success: true, message: '已删除本地文件' })
+      http.post(new URL('history/verify/delete', API_BASE_URL).href, ({ request }) => {
+        requests.push(request.url)
+        return apiJson({
+          success: true,
+          message: '已删除记录',
+          data: { record: 'deleted', source: { status: 'not_requested', message: '' } },
+        })
       }),
     )
 
@@ -270,8 +274,206 @@ describe('ContentAuditView', () => {
     await waitFor(() => expect(screen.getByText('斗破苍穹')).toBeInTheDocument())
     await userEvent.click(screen.getByRole('button', { name: '删除' }))
 
-    await waitFor(() => expect(deleted).toHaveBeenCalledWith({ id: 'rec1' }))
+    await waitFor(() => expect(screen.getByText('仅删除审核记录')).toBeInTheDocument())
+    expect(screen.getByText('删除审核记录和下载文件')).toBeInTheDocument()
+    expect(screen.queryByText('删除转移记录和媒体库文件')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByText('仅删除审核记录'))
+
+    await waitFor(() => expect(requests.some(url => url.includes('deletesrc=false'))).toBe(true))
     await waitFor(() => expect(screen.queryByText('斗破苍穹')).not.toBeInTheDocument())
+  })
+
+  it('deletes the download file when that option is chosen', async () => {
+    const requests: string[] = []
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () =>
+        apiJson(listResponse([auditItem()])),
+      ),
+      http.post(new URL('history/verify/delete', API_BASE_URL).href, ({ request }) => {
+        requests.push(request.url)
+        return apiJson({
+          success: true,
+          message: '已删除记录和下载文件',
+          data: { record: 'deleted', source: { status: 'deleted', message: '' } },
+        })
+      }),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() => expect(screen.getByText('斗破苍穹')).toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(screen.getByText('删除审核记录和下载文件')).toBeInTheDocument())
+    await userEvent.click(screen.getByText('删除审核记录和下载文件'))
+
+    await waitFor(() => expect(requests.some(url => url.includes('deletesrc=true'))).toBe(true))
+  })
+
+  it('selects a single row and shows the selection bar', async () => {
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () =>
+        apiJson(listResponse([auditItem()])),
+      ),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '选择 斗破苍穹' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 斗破苍穹' }))
+
+    expect(await screen.findByTestId('audit-selection-bar')).toHaveTextContent('已选 1 条')
+  })
+
+  it('selects every row on the current page from the header checkbox', async () => {
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () =>
+        apiJson(
+          listResponse([
+            auditItem({ id: 'rec1', title: '斗破苍穹' }),
+            auditItem({ id: 'rec2', title: '光阴之外', decision: 'pass' }),
+          ]),
+        ),
+      ),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '全选本页' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选本页' }))
+
+    expect(await screen.findByTestId('audit-selection-bar')).toHaveTextContent('已选 2 条')
+  })
+
+  it('batch deletes the selected records one by one', async () => {
+    const requests: string[] = []
+    let calls = 0
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () => {
+        calls += 1
+        return apiJson(
+          listResponse(
+            calls === 1
+              ? [
+                  auditItem({ id: 'rec1', title: '斗破苍穹' }),
+                  auditItem({ id: 'rec2', title: '光阴之外' }),
+                ]
+              : [],
+          ),
+        )
+      }),
+      http.post(new URL('history/verify/delete', API_BASE_URL).href, ({ request }) => {
+        requests.push(request.url)
+        return apiJson({
+          success: true,
+          message: '已删除记录和下载文件',
+          data: { record: 'deleted', source: { status: 'deleted', message: '' } },
+        })
+      }),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '全选本页' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选本页' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-selection-bar')).toHaveTextContent('已选 2 条'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '批量删除' }))
+
+    await waitFor(() => expect(screen.getByText('确认删除 2 条审核记录？')).toBeInTheDocument())
+    await userEvent.click(screen.getByText('删除审核记录和下载文件'))
+
+    await waitFor(() =>
+      expect(requests.filter(url => url.includes('deletesrc=true')).length).toBe(2),
+    )
+    await waitFor(() => expect(screen.queryByTestId('audit-selection-bar')).not.toBeInTheDocument())
+  })
+
+  it('keeps failed records selected after batch delete', async () => {
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () =>
+        apiJson(
+          listResponse([
+            auditItem({ id: 'rec1', title: '斗破苍穹' }),
+            auditItem({ id: 'rec2', title: '光阴之外' }),
+          ]),
+        ),
+      ),
+      http.post(new URL('history/verify/delete', API_BASE_URL).href, async ({ request }) => {
+        const body = (await request.json()) as { id: string }
+        if (body.id === 'rec2') {
+          return apiJson({
+            success: false,
+            message: '路径不在下载目录内，已拒绝删除',
+            data: {
+              record: 'retained',
+              source: { status: 'failed', message: '路径不在下载目录内，已拒绝删除' },
+            },
+          })
+        }
+        return apiJson({
+          success: true,
+          message: '已删除记录',
+          data: { record: 'deleted', source: { status: 'not_requested', message: '' } },
+        })
+      }),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '全选本页' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选本页' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-selection-bar')).toHaveTextContent('已选 2 条'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '批量删除' }))
+    await waitFor(() => expect(screen.getByText('确认删除 2 条审核记录？')).toBeInTheDocument())
+    await userEvent.click(screen.getByText('仅删除审核记录'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-selection-bar')).toHaveTextContent('已选 1 条'),
+    )
+  })
+
+  it('batch accepts only the pending records among the selection', async () => {
+    const accepted: unknown[] = []
+    server.use(
+      http.get(new URL('history/verify', API_BASE_URL).href, () =>
+        apiJson(
+          listResponse([
+            auditItem({ id: 'rec1', title: '斗破苍穹', decision: 'reject' }),
+            auditItem({ id: 'rec2', title: '光阴之外', decision: 'pass' }),
+          ]),
+        ),
+      ),
+      http.post(new URL('history/verify/accept', API_BASE_URL).href, async ({ request }) => {
+        accepted.push(await request.json())
+        return apiJson({ success: true, message: '已整理' })
+      }),
+    )
+
+    renderWithProviders(ContentAuditView)
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: '全选本页' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选本页' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-selection-bar')).toHaveTextContent('已选 2 条'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '批量整理' }))
+
+    await waitFor(() => expect(accepted).toHaveLength(1))
+    expect(accepted[0]).toEqual({ id: 'rec1' })
   })
 
   it('shows empty state when nothing is pending', async () => {

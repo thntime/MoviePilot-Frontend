@@ -3,10 +3,17 @@ import type { ContentVerifyItem } from '@/api/types'
 import { acceptContentVerify, contentVerifyList, deleteContentVerify } from '@/api/history'
 import AppFilterBar from '@/components/filter/AppFilterBar.vue'
 import NoDataFound from '@/components/states/NoDataFound.vue'
+import TransferHistoryDeleteDialog from '@/components/dialog/TransferHistoryDeleteDialog.vue'
+import { useToast } from 'vue-toastification'
 import { useI18n } from 'vue-i18n'
 
 // 国际化
 const { t } = useI18n()
+// 结果提示
+const $toast = useToast()
+
+// 内容审核只开放两档删除：仅删记录、连下载文件一起删
+const DELETE_MODES: ('record' | 'source')[] = ['record', 'source']
 
 // 每页条数可选项
 const PAGE_SIZES = [25, 50, 100]
@@ -35,6 +42,25 @@ const pageSize = ref(PAGE_SIZES[0])
 const busyId = ref('')
 // 是否已加载过
 const loaded = ref(false)
+// 已选记录标识
+const selectedIds = ref<string[]>([])
+// 删除确认弹窗是否打开
+const deleteDialogVisible = ref(false)
+// 删除确认弹窗标题
+const deleteDialogTitle = ref('')
+// 单条删除的目标标识；为空表示批量删除
+const deleteTargetId = ref('')
+// 批量操作是否进行中
+const batchBusy = ref(false)
+
+// 已选条数
+const selectedCount = computed(() => selectedIds.value.length)
+// 当前页是否已全选
+const allSelected = computed(
+  () => items.value.length > 0 && items.value.every(item => selectedIds.value.includes(item.id)),
+)
+// 当前页是否只选了一部分
+const partiallySelected = computed(() => selectedCount.value > 0 && !allSelected.value)
 
 // 状态筛选项：全部 + 各状态及其记录数
 const statusOptions = computed(() => {
@@ -173,6 +199,7 @@ async function refreshAfterAction() {
 function selectStatus(value: unknown) {
   status.value = String(value || 'all')
   page.value = 1
+  clearSelection()
   void fetchData()
 }
 
@@ -180,12 +207,14 @@ function selectStatus(value: unknown) {
 function selectTier(value: unknown) {
   tier.value = String(value || 'all')
   page.value = 1
+  clearSelection()
   void fetchData()
 }
 
 // 翻页
 function changePage(value: number) {
   page.value = Math.max(1, Number(value) || 1)
+  clearSelection()
   void fetchData()
 }
 
@@ -193,6 +222,7 @@ function changePage(value: number) {
 function changePageSize(value: number) {
   pageSize.value = Number(value) || PAGE_SIZES[0]
   page.value = 1
+  clearSelection()
   void fetchData()
 }
 
@@ -212,19 +242,122 @@ async function handleAccept(item: ContentVerifyItem) {
   }
 }
 
-// 删除本地副本
-async function handleDelete(item: ContentVerifyItem) {
-  if (busyId.value) return
-  busyId.value = item.id
+// 记录是否已勾选
+function isSelected(id: string): boolean {
+  return selectedIds.value.includes(id)
+}
+
+// 勾选或取消勾选一行
+function toggleRow(id: string) {
+  selectedIds.value = isSelected(id)
+    ? selectedIds.value.filter(item => item !== id)
+    : [...selectedIds.value, id]
+}
+
+// 表头全选只覆盖当前页，避免跨页选中看不见的记录
+function toggleAll() {
+  selectedIds.value = allSelected.value ? [] : items.value.map(item => item.id)
+}
+
+// 清空选择
+function clearSelection() {
+  selectedIds.value = []
+}
+
+// 打开单条删除确认
+function openDeleteDialog(item: ContentVerifyItem) {
+  deleteTargetId.value = item.id
+  deleteDialogTitle.value = t('contentAudit.deleteConfirm', { title: item.title || '-' })
+  deleteDialogVisible.value = true
+}
+
+// 打开批量删除确认
+function openBatchDeleteDialog() {
+  if (selectedCount.value === 0) return
+  deleteTargetId.value = ''
+  deleteDialogTitle.value = t('contentAudit.deleteConfirmBatch', { count: selectedCount.value })
+  deleteDialogVisible.value = true
+}
+
+// 删除一条记录，返回是否成功
+async function deleteOne(id: string, deleteSrc: boolean): Promise<boolean> {
   try {
-    const result = await deleteContentVerify(item.id)
-    if (result?.success) {
-      await refreshAfterAction()
-    }
+    const result = await deleteContentVerify(id, deleteSrc)
+    return Boolean(result?.success)
   } catch (error) {
     console.error(error)
+    return false
+  }
+}
+
+// 确认删除：单条与批量走同一个弹窗
+async function handleDeleteConfirm(deleteSrc: boolean) {
+  deleteDialogVisible.value = false
+  const targetId = deleteTargetId.value
+  deleteTargetId.value = ''
+  if (targetId) {
+    busyId.value = targetId
+    try {
+      if (await deleteOne(targetId, deleteSrc)) {
+        selectedIds.value = selectedIds.value.filter(id => id !== targetId)
+        await refreshAfterAction()
+      }
+    } finally {
+      busyId.value = ''
+    }
+    return
+  }
+
+  const targets = [...selectedIds.value]
+  if (targets.length === 0) return
+  batchBusy.value = true
+  const failed: string[] = []
+  try {
+    for (const id of targets) {
+      if (!(await deleteOne(id, deleteSrc))) failed.push(id)
+    }
+    // 失败的行保持选中，方便修正后重试
+    selectedIds.value = failed
+    if (failed.length > 0) {
+      $toast.error(
+        t('contentAudit.batchDeleteFailed', { failed: failed.length, total: targets.length }),
+      )
+    }
+    await refreshAfterAction()
   } finally {
-    busyId.value = ''
+    batchBusy.value = false
+  }
+}
+
+// 批量整理：只处理选中里的待处理行，其余跳过
+async function acceptSelected() {
+  if (batchBusy.value) return
+  const targets = items.value.filter(item => isSelected(item.id) && item.decision === 'reject')
+  if (targets.length === 0) {
+    $toast.warning(t('contentAudit.noPendingSelected'))
+    return
+  }
+  batchBusy.value = true
+  const failed: string[] = []
+  try {
+    for (const item of targets) {
+      try {
+        const result = await acceptContentVerify(item.id)
+        if (!result?.success) failed.push(item.id)
+      } catch (error) {
+        console.error(error)
+        failed.push(item.id)
+      }
+    }
+    selectedIds.value = failed
+    if (failed.length > 0) {
+      $toast.error(
+        t('contentAudit.batchAcceptFailed', { failed: failed.length, total: targets.length }),
+      )
+    }
+    await refreshAfterAction()
+  } finally {
+    batchBusy.value = false
   }
 }
 
@@ -286,11 +419,42 @@ onMounted(fetchData)
       </template>
     </AppFilterBar>
 
+    <div v-if="selectedCount > 0" class="audit-selection-bar" data-testid="audit-selection-bar">
+      <span class="audit-selection-count">
+        {{ t('contentAudit.selectedCount', { count: selectedCount }) }}
+      </span>
+      <VBtn size="small" variant="tonal" color="primary" :loading="batchBusy" @click="acceptSelected">
+        {{ t('contentAudit.batchAccept') }}
+      </VBtn>
+      <VBtn
+        size="small"
+        variant="tonal"
+        color="error"
+        :loading="batchBusy"
+        @click="openBatchDeleteDialog"
+      >
+        {{ t('contentAudit.batchDelete') }}
+      </VBtn>
+      <VBtn size="small" variant="text" @click="clearSelection">
+        {{ t('contentAudit.clearSelection') }}
+      </VBtn>
+    </div>
+
     <VCard v-if="items.length > 0" class="audit-table-card">
       <div class="audit-table-wrap">
         <VTable class="audit-table">
           <thead>
             <tr>
+              <th class="col-select">
+                <VCheckbox
+                  :model-value="allSelected"
+                  :indeterminate="partiallySelected"
+                  density="compact"
+                  hide-details
+                  :aria-label="t('contentAudit.selectAll')"
+                  @update:model-value="toggleAll"
+                />
+              </th>
               <th class="col-time">{{ t('contentAudit.time') }}</th>
               <th>{{ t('contentAudit.media') }}</th>
               <th>{{ t('contentAudit.conclusion') }}</th>
@@ -303,6 +467,15 @@ onMounted(fetchData)
           </thead>
           <tbody>
             <tr v-for="item in items" :key="item.id" :data-testid="`audit-row-${item.id}`">
+              <td class="col-select">
+                <VCheckbox
+                  :model-value="isSelected(item.id)"
+                  density="compact"
+                  hide-details
+                  :aria-label="t('contentAudit.selectRow', { title: item.title || item.id })"
+                  @update:model-value="toggleRow(item.id)"
+                />
+              </td>
               <td class="col-time" :data-testid="`audit-time-${item.id}`">
                 {{ item.created_at || '-' }}
               </td>
@@ -369,7 +542,7 @@ onMounted(fetchData)
                     color="error"
                     :loading="busyId === item.id"
                     :aria-label="t('contentAudit.delete')"
-                    @click="handleDelete(item)"
+                    @click="openDeleteDialog(item)"
                   >
                     {{ t('contentAudit.delete') }}
                   </VBtn>
@@ -413,7 +586,17 @@ onMounted(fetchData)
       v-else-if="loaded"
       error-code="200"
       :error-title="filtered ? t('contentAudit.emptyFilteredTitle') : t('contentAudit.emptyTitle')"
-      :error-description="filtered ? t('contentAudit.emptyFilteredDescription') : t('contentAudit.emptyDescription')"
+      :error-description="
+        filtered ? t('contentAudit.emptyFilteredDescription') : t('contentAudit.emptyDescription')
+      "
+    />
+
+    <TransferHistoryDeleteDialog
+      v-model="deleteDialogVisible"
+      :title="deleteDialogTitle"
+      :modes="DELETE_MODES"
+      i18n-scope="contentAudit"
+      @delete="handleDeleteConfirm"
     />
   </div>
 </template>
@@ -433,6 +616,29 @@ onMounted(fetchData)
 
 .audit-filter {
   gap: 4px;
+}
+
+// 多选操作条：选中后才出现，横向排列在表格上方。
+.audit-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: var(--app-surface-border);
+  border-radius: var(--app-vuetify-rounded-pill);
+  background: var(--app-grouped-list-background);
+}
+
+.audit-selection-count {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+// 勾选列只放一个紧凑复选框，宽度固定避免挤动其它列。
+.col-select {
+  width: 48px;
+  padding-inline: 8px !important;
 }
 
 // 两组筛选胶囊同在筛选轨道内，行间距沿用页面自身的 16px。

@@ -3329,6 +3329,23 @@ export interface ContentVerifyPage {
   score_total: number
 }
 
+// 内容校验记录删除时下载副本的处理状态
+export type ContentVerifyDeleteStepStatus = 'not_requested' | 'deleted' | 'already_missing' | 'failed'
+
+// 内容校验记录删除的分项结果
+export interface ContentVerifyDeleteResult {
+  success: boolean
+  message: string
+  data?: {
+    record: 'deleted' | 'retained' | 'not_found'
+    source: {
+      status: ContentVerifyDeleteStepStatus
+      message?: string
+    }
+    message?: string
+  }
+}
+
 /** 识别测试场景下的整理名称与目标目录预览结果。 */
 export interface TransferNamePreview {
   category?: string | null
