@@ -3332,18 +3332,21 @@ export interface ContentVerifyPage {
 // 内容校验记录删除时下载副本的处理状态
 export type ContentVerifyDeleteStepStatus = 'not_requested' | 'deleted' | 'already_missing' | 'failed'
 
-// 内容校验记录删除的分项结果
-export interface ContentVerifyDeleteResult {
-  success: boolean
-  message: string
-  data?: {
-    record: 'deleted' | 'retained' | 'not_found'
-    source: {
-      status: ContentVerifyDeleteStepStatus
-      message?: string
-    }
+// 内容校验记录删除的分项结果（数据客户端拆包后的内容）
+export interface ContentVerifyDeleteData {
+  record: 'deleted' | 'retained' | 'not_found'
+  source: {
+    status: ContentVerifyDeleteStepStatus
     message?: string
   }
+  message?: string
+}
+
+// 内容校验记录删除的整包响应；envelope 模式下数据客户端会原样返回它
+export interface ContentVerifyDeleteEnvelope {
+  success: boolean
+  message: string
+  data?: ContentVerifyDeleteData
 }
 
 /** 识别测试场景下的整理名称与目标目录预览结果。 */

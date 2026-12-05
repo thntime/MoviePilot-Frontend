@@ -283,7 +283,7 @@ function openBatchDeleteDialog() {
 async function deleteOne(id: string, deleteSrc: boolean): Promise<boolean> {
   try {
     const result = await deleteContentVerify(id, deleteSrc)
-    return Boolean(result?.success)
+    return result?.record === 'deleted'
   } catch (error) {
     console.error(error)
     return false
