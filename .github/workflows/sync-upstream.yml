@@ -66,9 +66,31 @@ jobs:
           cat /tmp/merge.log
           if [ "$status" -ne 0 ]; then
             conflicts=$(git diff --name-only --diff-filter=U | sort)
+            unresolved=""
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                # package.json 的版本行由发版工作流维护：冲突时取上游依赖清单，
+                # 合并推送会再次触发发版工作流，把本地四段版本号补回来。
+                package.json)
+                  git checkout --theirs -- "$file"
+                  git add -- "$file"
+                  echo "已自动采用上游版本：$file"
+                  ;;
+                *)
+                  unresolved="${unresolved}${file}"$'\n'
+                  ;;
+              esac
+            done <<< "$conflicts"
+            if [ -z "$unresolved" ]; then
+              git commit --no-edit
+              echo "conflicted=false" >> "$GITHUB_OUTPUT"
+              echo "冲突只有版本行，已自动解决"
+              exit 0
+            fi
             {
               echo "conflicts<<EOF"
-              printf '%s\n' "$conflicts"
+              printf '%s' "$unresolved"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
             git merge --abort
