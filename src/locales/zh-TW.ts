@@ -6224,7 +6224,7 @@
     description: '管理各網盤平台的登入帳號，憑證儲存後不再回顯',
     platformSwitch: {
       title: '平台啟用',
-      description: '按平台控制網盤功能是否啟用，已儲存的帳號不受影響',
+      description: '只列出已啟用的平台，關閉後該平台從列表移除；已儲存的帳號不受影響',
       saveSuccess: '平台啟用狀態已儲存',
       saveFailed: '平台啟用狀態儲存失敗，已還原原狀態',
     },

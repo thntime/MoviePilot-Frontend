@@ -112,6 +112,12 @@ function isPlatformEnabled(platform: string): boolean {
   return enabledPlatforms.value.includes(platform)
 }
 
+// 开关面板只列已启用的平台：关掉即从面板移除；全部禁用时兜底展示全部，避免再也打不开
+const switchPlatforms = computed(() => {
+  const active = NETDISK_PLATFORMS.filter(platform => enabledPlatforms.value.includes(platform))
+  return active.length > 0 ? active : [...NETDISK_PLATFORMS]
+})
+
 /** 按统一平台顺序归一化；保留未知平台，避免归一化时误禁用后续新增平台。 */
 function normalizeEnabledPlatforms(list: readonly string[]): string[] {
   const set = new Set(list)
@@ -126,8 +132,7 @@ async function loadEnabledPlatforms() {
     const result = await api.get<{ value?: string[] }>('system/setting/NetdiskEnabledPlatforms')
     const value = result?.value
     // 非数组异常数据按未配置处理，避免字符串被按字符展开成错误开关状态
-    enabledPlatforms.value =
-      Array.isArray(value) ? normalizeEnabledPlatforms(value) : [...NETDISK_PLATFORMS]
+    enabledPlatforms.value = Array.isArray(value) ? normalizeEnabledPlatforms(value) : [...NETDISK_PLATFORMS]
   } catch (error) {
     console.error(error)
     enabledPlatforms.value = [...NETDISK_PLATFORMS]
@@ -138,9 +143,7 @@ async function loadEnabledPlatforms() {
 async function setPlatformEnabled(platform: string, enabled: boolean) {
   if (platformSaving.value) return
   const previous = enabledPlatforms.value
-  const next = normalizeEnabledPlatforms(
-    enabled ? [...previous, platform] : previous.filter(item => item !== platform),
-  )
+  const next = normalizeEnabledPlatforms(enabled ? [...previous, platform] : previous.filter(item => item !== platform))
   enabledPlatforms.value = next
   platformSaving.value = true
   try {
@@ -193,8 +196,7 @@ function reconcileSelection(snapshot: NetdiskAccount[], pendingSelectId: number 
     if (accounts.value.some(account => account.id === selectedId.value)) return
     // 选中项被删除：先基于刷新前快照计算回退，再校验仍存在
     const fallback = resolveFallbackNetdiskAccountId(snapshot, selectedId.value)
-    selectedId.value =
-      fallback != null && accounts.value.some(account => account.id === fallback) ? fallback : null
+    selectedId.value = fallback != null && accounts.value.some(account => account.id === fallback) ? fallback : null
     return
   }
   if (!initialSelectionDone.value && mdAndUp.value) {
@@ -312,11 +314,7 @@ useSilentSettingRefresh(
           </VCardItem>
           <VCardText class="pt-0">
             <div class="netdisk-platform-switch">
-              <div
-                v-for="platform in NETDISK_PLATFORMS"
-                :key="platform"
-                class="netdisk-platform-switch__item"
-              >
+              <div v-for="platform in switchPlatforms" :key="platform" class="netdisk-platform-switch__item">
                 <VIcon :icon="getNetdiskPlatformIcon(platform)" size="22" class="me-3" />
                 <span class="netdisk-platform-switch__name">{{ getNetdiskPlatformName(t, platform) }}</span>
                 <VSwitch
@@ -349,12 +347,7 @@ useSilentSettingRefresh(
               >
                 {{ t('netdiskAudit.open') }}
               </VBtn>
-              <VBtn
-                variant="tonal"
-                prepend-icon="mdi-check-circle-outline"
-                :loading="checking"
-                @click="checkAll"
-              >
+              <VBtn variant="tonal" prepend-icon="mdi-check-circle-outline" :loading="checking" @click="checkAll">
                 {{ t('netdisk.actions.check') }}
               </VBtn>
               <VBtn color="primary" prepend-icon="mdi-cloud-plus-outline" @click="openAddDialog">
@@ -367,11 +360,7 @@ useSilentSettingRefresh(
           <LoadingBanner v-if="!isRefreshed && !loadError" />
           <template v-else-if="groupedAccounts.length > 0">
             <!-- 桌面：左侧账号列表 + 右侧详情 -->
-            <div
-              v-if="mdAndUp"
-              class="netdisk-console"
-              :style="{ blockSize: `${consoleHeight}px` }"
-            >
+            <div v-if="mdAndUp" class="netdisk-console" :style="{ blockSize: `${consoleHeight}px` }">
               <NetdiskAccountList
                 :grouped-accounts="groupedAccounts"
                 :selected-id="selectedId"
