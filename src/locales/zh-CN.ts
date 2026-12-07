@@ -1,4 +1,4 @@
-export default {
+﻿export default {
   channelAuthorization: {
     'title': '渠道授权',
     'channel': '通知渠道',
@@ -6203,7 +6203,7 @@ export default {
     netdiskMaxTasks: '并发文件数',
     netdiskMaxTasksHint: '同一任务内同时下载的文件数量，默认 3，范围 1-64',
     netdiskRateLimit: '全局限速',
-    netdiskRateLimitHint: '单位 KB/s，0 表示不限速',
+    netdiskRateLimitHint: '单位 MB/s，作用于整个下载器，0 表示不限速',
     netdiskPreempt: '慢连接抢占',
     netdiskPreemptHint: '启用后自动抢占长期低速的分片连接',
     netdiskMultiSource: '多账号多源',

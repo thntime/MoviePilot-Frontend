@@ -206,3 +206,41 @@ describe('DownloaderInfoDialog 存储实例映射', () => {
     expect(screen.queryByText('迟到')).not.toBeInTheDocument()
   })
 })
+
+describe('DownloaderInfoDialog 平台覆盖按启用平台渲染', () => {
+  it('只启用夸克时只渲染一行平台覆盖', async () => {
+    mocks.apiGet
+      .mockReset()
+      .mockImplementation((url: string) =>
+        url === 'system/setting/NetdiskEnabledPlatforms' ? Promise.resolve({ value: ['quark'] }) : Promise.resolve([]),
+      )
+
+    await renderDialog()
+    await flushPromises()
+
+    expect(await screen.findByText('夸克')).toBeInTheDocument()
+    expect(screen.queryByText('UC')).not.toBeInTheDocument()
+    expect(screen.queryByText('123云盘')).not.toBeInTheDocument()
+    expect(screen.queryByText('迅雷')).not.toBeInTheDocument()
+  })
+
+  it('限速输入框按 MB/s 展示，保存时换算回 KB/s', async () => {
+    mocks.apiGet.mockResolvedValue([])
+    const { onChange } = await renderDialog({ rate_limit: 5120 })
+
+    const rateLimit = await screen.findByLabelText('全局限速')
+    expect(rateLimit).toHaveValue(5)
+
+    await fireEvent.update(rateLimit, '2.5')
+    await fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.objectContaining({ rate_limit: 2560 }),
+        }),
+        'Netdisk',
+      ),
+    )
+  })
+})

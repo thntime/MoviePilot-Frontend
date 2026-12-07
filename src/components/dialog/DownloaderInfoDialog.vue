@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import api from '@/api'
 import type { DownloaderConf, StorageOption } from '@/api/types'
 import { listStorageOptions } from '@/api/storage'
 import { cloneDeep } from 'lodash-es'
@@ -39,7 +40,38 @@ const emit = defineEmits(['update:modelValue', 'close', 'change', 'done'])
 const $toast = useToast()
 
 // 网盘平台顺序：与后端 NetdiskPlatform 枚举一致，用于按平台覆盖并发参数。
-const netdiskPlatformKeys = ['quark', 'uc', 'pan139', 'pan123', 'pan115', 'guangya', 'baidu', 'xunlei'] as const
+const netdiskPlatformOrder = ['quark', 'uc', 'pan139', 'pan123', 'pan115', 'guangya', 'baidu', 'xunlei'] as const
+
+// 系统设置里启用的平台；读取失败时保持全部，避免把功能误藏起来。
+const enabledNetdiskPlatforms = ref<string[]>([...netdiskPlatformOrder])
+
+// 只渲染启用的平台：被禁用的平台不再提供覆盖入口，已存的覆盖值原样保留。
+const netdiskPlatformKeys = computed(() =>
+  netdiskPlatformOrder.filter(platform => enabledNetdiskPlatforms.value.includes(platform)),
+)
+
+// 读取启用平台集合，与账号设置页共用同一个系统配置项。
+async function loadEnabledNetdiskPlatforms() {
+  try {
+    const result = await api.get<{ value?: string[] }>('system/setting/NetdiskEnabledPlatforms')
+    const value = result?.value
+    enabledNetdiskPlatforms.value = Array.isArray(value) ? value : [...netdiskPlatformOrder]
+  } catch {
+    enabledNetdiskPlatforms.value = [...netdiskPlatformOrder]
+  }
+}
+
+void loadEnabledNetdiskPlatforms()
+
+// 限速输入框按 MB/s 展示：配置里仍存 KB/s，旧值自动换算，0 表示不限速。
+const rateLimitMb = computed({
+  get: () => Number(downloaderInfo.value.config.rate_limit ?? 0) / 1024,
+  set: (value: number | string) => {
+    const megabytes = Number(value)
+    downloaderInfo.value.config.rate_limit =
+      Number.isFinite(megabytes) && megabytes > 0 ? Math.round(megabytes * 1024) : 0
+  },
+})
 
 // 网盘下载器按平台覆盖的并发参数；初始化时已保证对象存在，这里只做类型收敛。
 const platformThreads = computed(() => (downloaderInfo.value.config.platform_threads ?? {}) as Record<string, number>)
@@ -630,10 +662,10 @@ onBeforeUnmount(() => {
             </VCol>
             <VCol cols="12" md="6">
               <VTextField
-                v-model.number="downloaderInfo.config.rate_limit"
+                v-model.number="rateLimitMb"
                 type="number"
                 min="0"
-                step="1"
+                step="0.1"
                 :label="t('downloader.netdiskRateLimit')"
                 :hint="t('downloader.netdiskRateLimitHint')"
                 persistent-hint

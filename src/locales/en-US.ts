@@ -1,4 +1,4 @@
-export default {
+﻿export default {
   channelAuthorization: {
     'title': 'Channel access',
     'channel': 'Notification channel',
@@ -6385,7 +6385,7 @@ export default {
     netdiskMaxTasks: 'Concurrent files',
     netdiskMaxTasksHint: 'Number of files downloaded concurrently in one task. Default 3, range 1-64',
     netdiskRateLimit: 'Global Speed Limit',
-    netdiskRateLimitHint: 'In KB/s, 0 means unlimited',
+    netdiskRateLimitHint: 'In MB/s for the whole downloader, 0 means unlimited',
     netdiskPreempt: 'Slow Connection Preemption',
     netdiskPreemptHint: 'Automatically preempt chunk connections that stay slow for a long time',
     netdiskMultiSource: 'Multi-Account Sources',
