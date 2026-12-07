@@ -101,8 +101,11 @@ const checking = ref(false)
 // 首次加载失败时保留独立错误态，避免把网络异常显示成空列表
 const loadError = ref(false)
 
-// 平台启用状态；后端配置键缺失时视为全部启用，故默认全开
-const enabledPlatforms = ref<string[]>([...NETDISK_PLATFORMS])
+// 临时隐藏平台启用面板：默认仅启用夸克；恢复面板时改为 true
+const SHOW_PLATFORM_SWITCH = false
+
+// 平台启用状态；后端配置键缺失时默认仅启用夸克，与后端缺省保持一致
+const enabledPlatforms = ref<string[]>(['quark'])
 
 // 保存中：切换即保存，保存期间禁用开关，避免并发 POST 相互覆盖
 const platformSaving = ref(false)
@@ -132,10 +135,10 @@ async function loadEnabledPlatforms() {
     const result = await api.get<{ value?: string[] }>('system/setting/NetdiskEnabledPlatforms')
     const value = result?.value
     // 非数组异常数据按未配置处理，避免字符串被按字符展开成错误开关状态
-    enabledPlatforms.value = Array.isArray(value) ? normalizeEnabledPlatforms(value) : [...NETDISK_PLATFORMS]
+    enabledPlatforms.value = Array.isArray(value) ? normalizeEnabledPlatforms(value) : ['quark']
   } catch (error) {
     console.error(error)
-    enabledPlatforms.value = [...NETDISK_PLATFORMS]
+    enabledPlatforms.value = ['quark']
   }
 }
 
@@ -306,7 +309,7 @@ useSilentSettingRefresh(
 <template>
   <VRow>
     <VCol cols="12">
-      <div ref="platformSwitchElement">
+      <div v-if="SHOW_PLATFORM_SWITCH" ref="platformSwitchElement">
         <VCard class="netdisk-platform-card" variant="outlined">
           <VCardItem class="netdisk-platform-card__header">
             <VCardTitle>{{ t('netdisk.platformSwitch.title') }}</VCardTitle>
