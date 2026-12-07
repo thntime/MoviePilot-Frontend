@@ -1164,7 +1164,8 @@ describe('AccountSettingSystem', () => {
 
     await user.click(card.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('下载器设置保存成功'))
-    expect(findPost('system/setting/Downloaders')?.[1]).toEqual([
+    // 弹窗改动会即时落库，这里断言最后一次保存（点按钮那次）的载荷
+    expect(mocks.apiPost.mock.calls.filter(call => call[0] === 'system/setting/Downloaders').at(-1)?.[1]).toEqual([
       expect.objectContaining({ default: false, enabled: false, name: '下载器4', type: 'qbittorrent' }),
       expect.objectContaining({ default: true, enabled: true, name: '下载器3-edited', type: 'transmission' }),
     ])

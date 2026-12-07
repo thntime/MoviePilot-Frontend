@@ -862,6 +862,13 @@ async function loadDownloaderSetting() {
 
 // 调用API保存下载器设置
 async function saveDownloaderSetting() {
+  if (!(await persistDownloaders())) return
+  await loadDownloaderSetting()
+  await refreshModuleCatalog()
+}
+
+/** 只把当前下载器列表落库，不重新拉取；供弹窗保存后即时生效使用。 */
+async function persistDownloaders(): Promise<boolean> {
   try {
     // 提取启用的下载器
     const enabledDownloaders = downloaders.value.filter(item => item.enabled)
@@ -871,12 +878,11 @@ async function saveDownloaderSetting() {
     }
     await api.post('system/setting/Downloaders', downloaders.value, { feedback: 'silent' })
     $toast.success(t('setting.system.downloaderSaveSuccess'))
-
-    await loadDownloaderSetting()
-    await refreshModuleCatalog()
+    return true
   } catch (error) {
     console.log(error)
     $toast.error(t('setting.system.downloaderSaveFailed'))
+    return false
   }
 }
 
@@ -1304,6 +1310,8 @@ function removeDownloader(ele: DownloaderConf) {
 function onDownloaderChange(downloader: DownloaderConf, name: string) {
   const index = downloaders.value.findIndex(item => item.name === name)
   if (index !== -1) downloaders.value[index] = downloader
+  // 弹窗里的「保存」只更新本地状态，用户很容易以为已经生效；这里直接落库。
+  void persistDownloaders()
 }
 
 /** 根据原媒体服务器类型创建待保存项，沿用页面的名称去重和默认设置。 */
