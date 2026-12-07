@@ -44,12 +44,32 @@ const $toast = useToast()
 // 响应式断点：桌面（md 及以上）使用主从布局，移动端保留卡片网格
 const { mdAndUp } = useDisplay()
 
-// 工作区高度：桌面端额外扣减平台开关卡片及卡片间距的实际高度
+// 工作区高度：桌面端按卡片实际位置测量，避免固定高度把页面撑出外层滚动条
 const { availableHeight } = useAvailableHeight(112, 420)
 const platformSwitchElement = ref<HTMLElement | null>(null)
 const { height: platformSwitchHeight } = useElementSize(platformSwitchElement)
+// 实测控制台高度：视口 - 卡片文档顶部 - 卡片头部 - 页脚 - 底部间距
+const measuredConsoleHeight = ref(0)
+
+/** 按卡片实际位置重算控制台高度，页面滚动时用文档坐标保持稳定。 */
+function updateConsoleHeight() {
+  if (!mdAndUp.value) return
+  const card = document.querySelector('.netdisk-account-card') as HTMLElement | null
+  const header = card?.querySelector('.netdisk-account-card__header') as HTMLElement | null
+  if (!card || !header) return
+  const cardTop = card.getBoundingClientRect().top + window.scrollY
+  const footer = document.querySelector('.layout-footer') as HTMLElement | null
+  const footerHeight = footer ? footer.getBoundingClientRect().height : 0
+  measuredConsoleHeight.value = Math.max(
+    260,
+    Math.round(window.innerHeight - cardTop - header.getBoundingClientRect().height - footerHeight - 26),
+  )
+}
+
 const consoleHeight = computed(() =>
-  mdAndUp.value ? Math.max(260, availableHeight.value - platformSwitchHeight.value - 24) : availableHeight.value,
+  mdAndUp.value
+    ? Math.max(260, measuredConsoleHeight.value || availableHeight.value - platformSwitchHeight.value - 24)
+    : availableHeight.value,
 )
 
 const props = defineProps({
@@ -292,6 +312,12 @@ function openEditDialog(account: NetdiskAccount) {
 onMounted(() => {
   fetchData()
   loadEnabledPlatforms()
+  nextTick(updateConsoleHeight)
+  window.addEventListener('resize', updateConsoleHeight)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', updateConsoleHeight)
 })
 
 useSilentSettingRefresh(
@@ -308,8 +334,8 @@ useSilentSettingRefresh(
 
 <template>
   <VRow>
-    <VCol cols="12">
-      <div v-if="SHOW_PLATFORM_SWITCH" ref="platformSwitchElement">
+    <VCol v-if="SHOW_PLATFORM_SWITCH" cols="12">
+      <div ref="platformSwitchElement">
         <VCard class="netdisk-platform-card" variant="outlined">
           <VCardItem class="netdisk-platform-card__header">
             <VCardTitle>{{ t('netdisk.platformSwitch.title') }}</VCardTitle>
@@ -336,8 +362,8 @@ useSilentSettingRefresh(
       </div>
     </VCol>
     <VCol cols="12">
-      <VCard>
-        <VCardItem>
+      <VCard class="netdisk-account-card">
+        <VCardItem class="netdisk-account-card__header">
           <VCardTitle>{{ t('netdisk.title') }}</VCardTitle>
           <VCardSubtitle>{{ t('netdisk.description') }}</VCardSubtitle>
           <template #append>
