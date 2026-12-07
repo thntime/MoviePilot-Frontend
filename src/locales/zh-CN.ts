@@ -2081,6 +2081,7 @@
     settings: {
       title: '高级设置',
       speedAndSeeding: '速度与做种',
+      speedLimitUnsupported: '当前下载器不支持单任务限速；网盘任务请到「设定 → 下载器 → 网盘下载器」调整全局限速',
       locationAndCategory: '位置与分类',
       tagsAndTrackers: '标签与 Tracker',
       downloadLimit: '下载限速',

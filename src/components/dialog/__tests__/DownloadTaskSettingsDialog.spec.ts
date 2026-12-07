@@ -198,4 +198,37 @@ describe('DownloadTaskSettingsDialog', () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith('资源目录已按类别重新定位')
     expect(emitted().saved).toHaveLength(1)
   })
+
+  it('网盘任务不渲染单任务限速，改为提示去下载器配置改全局限速', async () => {
+    await renderDialog('netdisk', task({ hash: 'c6a9c0c49e3a', download_limit: undefined, upload_limit: undefined }))
+
+    expect(screen.queryByLabelText('下载限速')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('上传限速')).not.toBeInTheDocument()
+    expect(await screen.findByText(/不支持单任务限速/)).toBeInTheDocument()
+  })
+
+  it('网盘任务保存时不提交限速字段', async () => {
+    const requested = vi.fn<(body: DownloadTaskUpdateRequest) => void>()
+    server.use(
+      updateDownloadTaskHandler(
+        'c6a9c0c49e3a',
+        { success: true, data: { downloader: 'netdisk', hash: 'c6a9c0c49e3a', results: [] } },
+        200,
+        body => requested(body),
+      ),
+    )
+
+    const { emitted } = await renderDialog(
+      'netdisk',
+      task({ hash: 'c6a9c0c49e3a', download_limit: undefined, upload_limit: undefined, save_path: '/downloads' }),
+    )
+
+    await fireEvent.update(screen.getByDisplayValue('/downloads'), '/downloads/new')
+    await fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(requested).toHaveBeenCalled())
+    expect(requested.mock.calls[0][0]).not.toHaveProperty('download_limit')
+    expect(requested.mock.calls[0][0]).not.toHaveProperty('upload_limit')
+    expect(emitted().saved).toHaveLength(1)
+  })
 })

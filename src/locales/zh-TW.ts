@@ -2068,6 +2068,7 @@
     settings: {
       title: '進階設定',
       speedAndSeeding: '速度與做種',
+      speedLimitUnsupported: '目前下載器不支援單任務限速；網盤任務請到「設定 → 下載器 → 網盤下載器」調整全局限速',
       locationAndCategory: '位置與分類',
       tagsAndTrackers: '標籤與 Tracker',
       downloadLimit: '下載限速',

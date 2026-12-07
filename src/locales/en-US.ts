@@ -2117,6 +2117,7 @@
     settings: {
       title: 'Advanced Settings',
       speedAndSeeding: 'Speed and Seeding',
+      speedLimitUnsupported: 'This downloader has no per-task speed limit. For netdisk tasks, set the global limit in Settings -> Downloaders -> Netdisk.',
       locationAndCategory: 'Location and Category',
       tagsAndTrackers: 'Tags and Trackers',
       downloadLimit: 'Download Limit',

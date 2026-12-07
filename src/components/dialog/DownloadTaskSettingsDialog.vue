@@ -62,6 +62,10 @@ const normalizedDownloaderType = computed(() =>
 const supportsTrackers = computed(() => ['qbittorrent', 'transmission'].includes(normalizedDownloaderType.value))
 const supportsCategory = computed(() => normalizedDownloaderType.value === 'qbittorrent')
 const supportsSeedingPolicy = computed(() => ['qbittorrent', 'transmission'].includes(normalizedDownloaderType.value))
+// 单任务限速依赖下载器的 change_torrent 接口；网盘任务只有任务键不是 BT hash，传上去必被拒
+const supportsSpeedLimit = computed(() =>
+  ['qbittorrent', 'transmission', 'rtorrent'].includes(normalizedDownloaderType.value),
+)
 
 const form = ref<DownloadTaskSettingsForm>(createInitialForm())
 
@@ -155,10 +159,12 @@ function createPayload(): DownloadTaskUpdateRequest {
   if (tags.length) payload.tags = tags
   if (supportsTrackers.value && trackers.length) payload.trackers = trackers
 
-  for (const key of ['download_limit', 'upload_limit'] as const) {
-    const value = normalizeNumber(form.value[key])
-    const initialValue = normalizeNumber(initial[key])
-    if (value !== undefined && value !== initialValue) payload[key] = value
+  if (supportsSpeedLimit.value) {
+    for (const key of ['download_limit', 'upload_limit'] as const) {
+      const value = normalizeNumber(form.value[key])
+      const initialValue = normalizeNumber(initial[key])
+      if (value !== undefined && value !== initialValue) payload[key] = value
+    }
   }
   if (supportsSeedingPolicy.value) {
     for (const key of ['ratio_limit', 'seeding_time_limit'] as const) {
@@ -309,7 +315,7 @@ watch(
 
       <VCardText class="download-task-settings-dialog__content">
         <VForm ref="formRef" @submit.prevent="saveSettings">
-          <section class="download-task-settings-dialog__section">
+          <section v-if="supportsSpeedLimit" class="download-task-settings-dialog__section">
             <div class="d-flex align-center text-subtitle-1 font-weight-medium mb-3">
               <VIcon icon="mdi-speedometer" class="me-2" />
               {{ t('downloading.settings.speedAndSeeding') }}
@@ -362,6 +368,15 @@ watch(
               </VCol>
             </VRow>
           </section>
+
+          <VAlert
+            v-if="!supportsSpeedLimit"
+            type="info"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+            :text="t('downloading.settings.speedLimitUnsupported')"
+          />
 
           <section class="download-task-settings-dialog__section">
             <div class="d-flex align-center text-subtitle-1 font-weight-medium mb-3">
