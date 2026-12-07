@@ -73,6 +73,21 @@ const rateLimitMb = computed({
   },
 })
 
+// 按时段限速：命中时段用该时段限速，其余时间回落到上面的全局限速。
+const speedSchedule = computed(
+  () => (downloaderInfo.value.config.speed_schedule ?? []) as Array<{ start: string; end: string; limit: number }>,
+)
+
+/** 新增一条时段，默认给一个夜间游戏时段。 */
+function addScheduleRow() {
+  speedSchedule.value.push({ start: '22:00', end: '02:00', limit: 5 })
+}
+
+/** 删除指定时段。 */
+function removeScheduleRow(index: number) {
+  speedSchedule.value.splice(index, 1)
+}
+
 // 网盘下载器按平台覆盖的并发参数；初始化时已保证对象存在，这里只做类型收敛。
 const platformThreads = computed(() => (downloaderInfo.value.config.platform_threads ?? {}) as Record<string, number>)
 const platformMaxTasks = computed(
@@ -227,6 +242,7 @@ function initializeDownloaderConfigDefaults() {
     if (!downloaderInfo.value.config.platform_threads) downloaderInfo.value.config.platform_threads = {}
     if (!downloaderInfo.value.config.platform_max_tasks) downloaderInfo.value.config.platform_max_tasks = {}
     if (downloaderInfo.value.config.rate_limit === undefined) downloaderInfo.value.config.rate_limit = 0
+    if (!Array.isArray(downloaderInfo.value.config.speed_schedule)) downloaderInfo.value.config.speed_schedule = []
     if (downloaderInfo.value.config.preempt === undefined) downloaderInfo.value.config.preempt = true
     if (downloaderInfo.value.config.multi_source === undefined) downloaderInfo.value.config.multi_source = false
     if (downloaderInfo.value.config.transfer_first === undefined) downloaderInfo.value.config.transfer_first = false
@@ -672,6 +688,54 @@ onBeforeUnmount(() => {
                 active
                 prepend-inner-icon="mdi-speedometer"
               />
+            </VCol>
+            <VCol cols="12">
+              <div class="text-subtitle-2 mt-2">{{ t('downloader.netdiskSchedule') }}</div>
+              <div class="text-caption text-medium-emphasis">{{ t('downloader.netdiskScheduleHint') }}</div>
+            </VCol>
+            <VCol v-for="(row, index) in speedSchedule" :key="index" cols="12" md="6">
+              <VRow dense align="center">
+                <VCol cols="4">
+                  <VTextField
+                    v-model="row.start"
+                    type="time"
+                    density="compact"
+                    :label="t('downloader.netdiskScheduleStart')"
+                  />
+                </VCol>
+                <VCol cols="4">
+                  <VTextField
+                    v-model="row.end"
+                    type="time"
+                    density="compact"
+                    :label="t('downloader.netdiskScheduleEnd')"
+                  />
+                </VCol>
+                <VCol cols="3">
+                  <VTextField
+                    v-model.number="row.limit"
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    density="compact"
+                    :label="t('downloader.netdiskScheduleLimit')"
+                  />
+                </VCol>
+                <VCol cols="1">
+                  <VBtn
+                    icon="mdi-delete-outline"
+                    variant="text"
+                    size="small"
+                    :aria-label="t('common.delete')"
+                    @click="removeScheduleRow(index)"
+                  />
+                </VCol>
+              </VRow>
+            </VCol>
+            <VCol cols="12">
+              <VBtn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addScheduleRow">
+                {{ t('downloader.netdiskScheduleAdd') }}
+              </VBtn>
             </VCol>
             <VCol cols="12" md="6">
               <VSwitch

@@ -243,4 +243,33 @@ describe('DownloaderInfoDialog 平台覆盖按启用平台渲染', () => {
       ),
     )
   })
+
+  it('按时段限速可新增并随配置保存', async () => {
+    mocks.apiGet.mockResolvedValue([])
+    const { onChange } = await renderDialog({
+      rate_limit: 0,
+      speed_schedule: [{ start: '22:00', end: '02:00', limit: 5 }],
+    })
+
+    expect(await screen.findByText('按时段限速')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('22:00')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('02:00')).toBeInTheDocument()
+
+    await fireEvent.click(screen.getByRole('button', { name: '添加时段' }))
+    await fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.objectContaining({
+            speed_schedule: [
+              { start: '22:00', end: '02:00', limit: 5 },
+              { start: '22:00', end: '02:00', limit: 5 },
+            ],
+          }),
+        }),
+        'Netdisk',
+      ),
+    )
+  })
 })
