@@ -47,6 +47,7 @@ const IconStub = defineComponent({
 /** 按用户权限和全局来源设置渲染真实搜索浮层。 */
 async function renderSearchBar(
   overrides: {
+    musicEnabled?: boolean
     managePermission?: boolean
     searchPermission?: boolean
     searchSource?: string
@@ -75,7 +76,7 @@ async function renderSearchBar(
       },
       // 全局设置走真实 action，便于断言“媒体搜索数据源”配置对搜索框默认勾选的影响。
       globalSettings: {
-        data: overrides.searchSource ? { SEARCH_SOURCE: overrides.searchSource } : {},
+        data: { SEARCH_SOURCE: overrides.searchSource, MUSIC_ENABLE: overrides.musicEnabled },
         initialized: true,
       },
     },
@@ -104,6 +105,7 @@ describe('SearchBarDialog media source selection', () => {
     mocks.apiGet.mockImplementation((path: string) => {
       if (path === 'plugin/') return Promise.resolve([])
       if (path === 'system/setting/public/IndexerSites') return Promise.resolve({ value: [11, 99] })
+      if (path === 'system/setting/public/MusicIndexerSites') return Promise.resolve({ value: [11] })
       if (path === 'site/') {
         return Promise.resolve([
           { id: 11, is_active: true, name: '音乐站' },
@@ -553,11 +555,28 @@ describe('SearchBarDialog media source selection', () => {
         area: 'title',
         keyword: '周杰伦',
         result_type: 'torrent',
-        sites: '11,99',
         type: '音乐',
       })
     })
     expect(mocks.apiGet).not.toHaveBeenCalledWith('site/media/music')
+  })
+
+  it.each([
+    { selected: [], enabled: true },
+    { selected: [22], enabled: false },
+  ])('音乐偏好 $selected 区分默认全选和已选站点全部停用', async ({ selected, enabled }) => {
+    const defaultGet = mocks.apiGet.getMockImplementation()!
+    mocks.apiGet.mockImplementation((path: string) =>
+      path === 'system/setting/public/MusicIndexerSites' ? Promise.resolve({ value: selected }) : defaultGet(path),
+    )
+    const user = userEvent.setup()
+    await renderSearchBar({ managePermission: true, searchPermission: true })
+    await user.type(await screen.findByPlaceholderText('搜索电影、剧集以及更多...'), '周杰伦')
+    await user.click(within(getSearchItem('在站点中搜索音乐资源')).getByRole('button', { name: '选择站点' }))
+    await screen.findByText('音乐站')
+    const submit = screen.getByRole('button', { name: '搜索' })
+    if (enabled) expect(submit).toBeEnabled()
+    else expect(submit).toBeDisabled()
   })
 
   it('selects music-capable sites before searching by keyword', async () => {
@@ -570,6 +589,7 @@ describe('SearchBarDialog media source selection', () => {
     await user.click(within(musicSiteItem).getByRole('button', { name: '选择站点' }))
 
     await waitFor(() => expect(mocks.apiGet).toHaveBeenCalledWith('site/media/music'))
+    expect(mocks.apiGet).toHaveBeenCalledWith('system/setting/public/MusicIndexerSites')
     expect(await screen.findByText('音乐站')).toBeInTheDocument()
     expect(screen.queryByText('停用音乐站')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '搜索' }))
@@ -607,5 +627,15 @@ describe('SearchBarDialog media source selection', () => {
         type: 'person',
       })
     })
+  })
+
+  it('hides both music search actions and never loads music sites when globally disabled', async () => {
+    const user = userEvent.setup()
+    await renderSearchBar({ searchPermission: true, musicEnabled: false })
+    await user.type(await screen.findByPlaceholderText('搜索电影、剧集以及更多...'), 'fixture')
+    expect(screen.queryByText('在站点中搜索音乐资源')).not.toBeInTheDocument()
+    expect(screen.queryByText('歌曲或专辑')).not.toBeInTheDocument()
+    expect(getSearchItem('在站点中搜索种子资源')).toBeInTheDocument()
+    expect(mocks.apiGet).not.toHaveBeenCalledWith('site/media/music')
   })
 })

@@ -14,11 +14,6 @@
       "count": 3
     }
   },
-  "src/@core/utils/formatters.ts": {
-    "sonarjs/super-linear-regex": {
-      "count": 1
-    }
-  },
   "src/@core/utils/index.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
@@ -43,27 +38,13 @@
     }
   },
   "src/ace-config.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 24
-    },
-    "no-useless-escape": {
-      "count": 4
-    },
-    "sonarjs/empty-string-repetition": {
-      "count": 1
-    },
     "sonarjs/super-linear-regex": {
-      "count": 9
+      "count": 5
     }
   },
   "src/components/agent/AgentAssistantEntry.vue": {
     "sonarjs/super-linear-regex": {
       "count": 1
-    }
-  },
-  "src/components/agent/AgentAssistantPanel.vue": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
     }
   },
   "src/components/cards/PluginMixedSortCard.vue": {
@@ -81,17 +62,6 @@
   },
   "src/components/dialog/ContentToggleSettingsDialog.vue": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/components/dialog/FilterRuleGroupInfoDialog.vue": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
-    "prefer-const": {
       "count": 1
     }
   },
@@ -231,22 +201,6 @@
       "count": 5
     }
   },
-  "src/components/workflow/FetchTorrentsAction.vue": {
-    "vue/no-mutating-props": {
-      "count": 7
-    }
-  },
-  "src/components/workflow/FilterMediasAction.vue": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
-    "vue/no-mutating-props": {
-      "count": 3
-    }
-  },
   "src/components/workflow/FilterTorrentsAction.vue": {
     "vue/no-mutating-props": {
       "count": 7
@@ -337,11 +291,6 @@
       "count": 1
     }
   },
-  "src/layouts/default/components/UserNotification.vue": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "src/pages/discover/credits.vue": {
     "prefer-const": {
       "count": 1
@@ -375,11 +324,6 @@
       "count": 1
     }
   },
-  "src/router/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    }
-  },
   "src/service-worker.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -391,11 +335,6 @@
       "count": 1
     },
     "sonarjs/no-ignored-exceptions": {
-      "count": 2
-    }
-  },
-  "src/stores/global.ts": {
-    "@typescript-eslint/no-explicit-any": {
       "count": 2
     }
   },
@@ -449,11 +388,6 @@
   "src/utils/loadingStateManager.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    }
-  },
-  "src/utils/permission.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
     }
   },
   "src/utils/requestOptimizer.ts": {

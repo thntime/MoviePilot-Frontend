@@ -602,13 +602,13 @@ describe('AccountSettingSystem', () => {
     expect(await screen.findByLabelText('访问域名')).toHaveValue('https://moviepilot.example')
     expect(screen.getByLabelText('API令牌')).toHaveValue('1234567890abcdef')
     const wallpaperSelect = screen.getByLabelText('背景壁纸')
-    expect(wallpaperSelect).toHaveValue('')
+    expect(wallpaperSelect).toHaveValue('tmdb')
     expect(
       within(wallpaperSelect)
         .getAllByRole('option')
         .map(option => option.textContent),
     ).toEqual(['TMDB电影海报', 'Bing每日壁纸', '媒体服务器', '静态图片', '自定义', '无壁纸'])
-    expect(screen.queryByLabelText('壁纸轮换时间')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('壁纸轮换时间')).toHaveValue('60')
 
     const refreshOptions = mocks.useSilentSettingRefresh.mock.calls[0]?.[1]
     expect(refreshOptions.active.value).toBe(true)
@@ -665,9 +665,9 @@ describe('AccountSettingSystem', () => {
         AUDIO_OUTPUT_MODEL: 'gpt-4o-mini-tts',
         DB_TYPE: 'sqlite',
         LLM_TEMPERATURE: null,
-        WALLPAPER: '',
+        WALLPAPER: 'tmdb',
         WALLPAPER_IMAGE_URL: null,
-        WALLPAPER_ROTATION_INTERVAL: 15,
+        WALLPAPER_ROTATION_INTERVAL: 60,
       }),
     )
     expect(globalSettings.getData).toEqual(expect.objectContaining({ APP_DOMAIN: 'https://new.example' }))
@@ -973,7 +973,7 @@ describe('AccountSettingSystem', () => {
       expect.objectContaining({
         WALLPAPER: 'static',
         WALLPAPER_IMAGE_URL: '/local/wallpaper.jpg',
-        WALLPAPER_ROTATION_INTERVAL: 15,
+        WALLPAPER_ROTATION_INTERVAL: 60,
       }),
     )
   })
@@ -1368,6 +1368,25 @@ describe('AccountSettingSystem', () => {
       }),
     )
   })
+
+  it.each([{ modules: [] }, { modules: [{ id: 'MusicBrainzModule', name: 'MusicBrainz', enabled: true }] }])(
+    'hides the entire media module section when no visible module remains (%j)',
+    async ({ modules }) => {
+      systemEnv.MUSIC_ENABLE = false
+      const previous = mocks.apiGet.getMockImplementation()!
+      mocks.apiGet.mockImplementation((endpoint: string) =>
+        endpoint === 'system/module-settings' ? { success: true, data: { modules } } : previous(endpoint),
+      )
+      await renderSettings()
+      const dialog = await openAdvancedTab('媒体')
+
+      expect(dialog.queryByRole('region', { name: '媒体模块' })).not.toBeInTheDocument()
+      expect(dialog.getByLabelText('音乐功能')).not.toBeChecked()
+      expect(dialog.getByRole('region', { name: '通用识别' })).toBeInTheDocument()
+      await fireEvent.click(dialog.getByLabelText('音乐功能'))
+      expect(dialog.queryByRole('region', { name: '媒体模块' }) !== null).toBe(modules.length > 0)
+    },
+  )
 
   it.each([
     [false, false],
@@ -2032,5 +2051,67 @@ describe('AccountSettingSystem', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(findPost('system/env')).toBeDefined()
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith('高级设置保存成功')
+  })
+
+  it.each([undefined, true, false])(
+    'maintains the global music switch and retains hidden preferences (%s)',
+    async enabled => {
+      if (enabled !== undefined) systemEnv.MUSIC_ENABLE = enabled
+      systemEnv.AMLL_BASE_URL = 'https://saved-lyrics.example'
+      const { pinia } = await renderSettings()
+      const dialog = await openAdvancedTab('媒体')
+      const toggle = dialog.getByLabelText('音乐功能')
+      expect(toggle).toHaveProperty('checked', enabled ?? true)
+      if (enabled === false) await fireEvent.click(toggle)
+      expect(await dialog.findByLabelText('AcoustID API Key')).toHaveValue('b1auxfOzAg')
+      await fireEvent.click(toggle)
+      expect(dialog.queryByLabelText('AcoustID API Key')).not.toBeInTheDocument()
+      expect(dialog.queryByLabelText('AMLL TTML 服务地址')).not.toBeInTheDocument()
+      await fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(findPost('system/env')?.[1]).toEqual(
+        expect.objectContaining({
+          MUSIC_ENABLE: false,
+          ACOUSTID_API_KEY: 'b1auxfOzAg',
+          AMLL_BASE_URL: 'https://saved-lyrics.example',
+        }),
+      )
+      expect(useGlobalSettingsStore(pinia).get('MUSIC_ENABLE')).toBe(false)
+    },
+  )
+
+  it.each([false, true])('preserves independent site access while music stays off (%s)', async keepAccess => {
+    systemEnv.MUSIC_ENABLE = false
+    systemEnv.MUSIC_SITE_ACCESS_ENABLE = keepAccess
+    const { pinia } = await renderSettings()
+    const dialog = await openAdvancedTab('媒体')
+    const accessToggle = dialog.getByLabelText('关闭音乐后保留站点访问')
+    expect(accessToggle).toHaveProperty('checked', keepAccess)
+    await fireEvent.click(accessToggle)
+    await fireEvent.click(dialog.getByLabelText('音乐功能'))
+    expect(dialog.queryByLabelText('关闭音乐后保留站点访问')).not.toBeInTheDocument()
+    await fireEvent.click(dialog.getByLabelText('音乐功能'))
+    expect(dialog.getByLabelText('关闭音乐后保留站点访问')).toHaveProperty('checked', !keepAccess)
+    expect(dialog.queryByLabelText('AcoustID API Key')).not.toBeInTheDocument()
+
+    await fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(findPost('system/env')?.[1]).toEqual(
+      expect.objectContaining({ MUSIC_ENABLE: false, MUSIC_SITE_ACCESS_ENABLE: !keepAccess }),
+    )
+    expect(useGlobalSettingsStore(pinia).get('MUSIC_ENABLE')).toBe(false)
+  })
+
+  it('does not expose or submit site access settings to an older backend', async () => {
+    systemEnv.MUSIC_ENABLE = false
+    await renderSettings()
+    const dialog = await openAdvancedTab('媒体')
+    expect(dialog.queryByLabelText('关闭音乐后保留站点访问')).not.toBeInTheDocument()
+
+    await fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(findPost('system/env')?.[1]).not.toHaveProperty('MUSIC_SITE_ACCESS_ENABLE')
   })
 })

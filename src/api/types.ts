@@ -211,6 +211,10 @@ export interface Subscribe {
   // 最后更新时间
   last_update: string
   // 订阅用户
+  /** 旧记录需管理员核对，旧版后端不提供此字段。 */
+  ownership_pending?: boolean
+  /** 本次归属确认使用的旧记录版本。 */
+  ownership_revision?: string | null
   username: string
   // 订阅站点
   sites: number[]
@@ -269,6 +273,8 @@ export type CalendarSubscription = Pick<
   | 'name'
   | 'type'
   | 'year'
+  | 'media_source'
+  | 'media_id'
   | 'season'
   | 'poster'
   | 'start_episode'
@@ -2400,6 +2406,8 @@ export interface NotificationSwitchConf {
   type: string
   // 通知范围 all/user/admin
   action: string
+  /** 找不到操作用户时跳过个人通知，或兼容旧版回退管理员。 */
+  missing_user?: 'admin' | 'skip'
 }
 
 // 存储配置
@@ -2909,12 +2917,34 @@ export interface TransferQueue {
 export interface TransferQueuePage {
   items: TransferQueue[]
   total: number
+  // 尚未载入内存队列但仍在数据库中等待恢复整理的持久任务数量
+  pending_total?: number
   page: number
   count: number
 }
 
+// 批量停止整理队列接口返回的执行摘要。
+export interface TransferQueueClearData {
+  // 本次已取消的等待中或待恢复任务数量
+  cancelled: number
+  // 已发送停止信号的运行中任务数量
+  stopping: number
+}
+
 // 人工复核允许管理员判定 durable 整理步骤的外部执行结果。
 export type TransferManualReviewDecision = 'not_applied' | 'applied'
+
+// 人工复核放弃接口返回的业务结果。
+export interface TransferManualReviewDiscardData {
+  // durable 整理任务标识
+  task_id: string
+  // 稳定的整理操作标识
+  operation_id: string
+  // 是否实际完成了放弃操作；为 false 时表示任务状态已变化或正在执行
+  discarded: boolean
+  // 服务端返回的结果说明
+  message: string
+}
 
 // 人工复核任务中的步骤证据与冻结意图。
 export interface TransferManualReviewStep {
@@ -3004,6 +3034,8 @@ export type WorkflowFlow = WorkflowCardFlowItem & Record<string, unknown>
 export interface Workflow {
   // 工作流ID
   id?: string
+  /** 服务端维护的可编辑定义版本；更新时必须回传为 expected_definition_revision。 */
+  definition_revision?: number
   // 工作流名称
   name?: string
   // 工作流描述

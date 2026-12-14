@@ -1,5 +1,6 @@
 <script lang="ts" setup>
-import { getSharedConfiguration } from '@/api/configuration'
+import { isMusicEnabled } from '@/utils/musicFeature'
+import { getMusicIndexerSites, getSharedConfiguration } from '@/api/configuration'
 import { useToast } from 'vue-toastification'
 import api from '@/api'
 import { getApiBusinessErrorMessage } from '@/api/client'
@@ -27,15 +28,18 @@ const mediaSourceItems = getMediaSourceItems()
 // 所有站点
 const allSites = ref<Site[]>([])
 
-// 选中订阅站点
+// 两类搜索各自保存，不让未读取成功的配置参与提交。
 const selectedSites = ref<number[]>([])
+const musicEnabled = computed(isMusicEnabled)
+const musicSites = ref<Site[]>([])
+const selectedMusicSites = ref<number[]>([])
+const musicSitesLoaded = ref(false)
 
-// 系统设置
+/** 搜索与下载页面保留的系统设置，自动下载授权由各渠道规则管理。 */
 interface SearchSystemSettings {
   Basic: {
     SEARCH_MULTIPLE_NAME: boolean
     DOWNLOAD_SUBTITLE: boolean
-    AUTO_DOWNLOAD_USER: string | string[] | null
     TORRENT_TAG: string
   }
 }
@@ -44,7 +48,6 @@ const SystemSettings = ref<SearchSystemSettings>({
   Basic: {
     SEARCH_MULTIPLE_NAME: false,
     DOWNLOAD_SUBTITLE: false,
-    AUTO_DOWNLOAD_USER: null,
     TORRENT_TAG: 'MOVIEPILOT',
   },
 })
@@ -72,7 +75,7 @@ const filterRuleGroupOptions = computed(() => {
 // 所有规则组列表
 const filterRuleGroups = ref<FilterRuleGroup[]>([])
 
-// 查询所有站点
+/** 查询常规搜索使用的全部启用站点。 */
 async function querySites() {
   try {
     const data: Site[] = await api.get('site/')
@@ -84,7 +87,7 @@ async function querySites() {
   }
 }
 
-// 加载规则组
+/** 加载搜索过滤规则组。 */
 async function queryFilterRuleGroups() {
   try {
     filterRuleGroups.value = await listFilterRuleGroups()
@@ -93,7 +96,24 @@ async function queryFilterRuleGroups() {
   }
 }
 
-// 查询用户选中的站点
+/** 音乐站点和默认范围都读到后再开放保存，兼容尚未升级的服务端。 */
+async function queryMusicScope(refresh: boolean) {
+  musicSitesLoaded.value = false
+  if (!musicEnabled.value) return
+  try {
+    const selected = await getMusicIndexerSites(false, refresh)
+    if (!selected) return
+    const sites = await getSharedConfiguration<Site[]>('site/media/music', refresh)
+    musicSites.value = sites.filter(site => site.is_active)
+    const available = new Set(musicSites.value.map(site => site.id))
+    selectedMusicSites.value = selected.filter(id => available.has(id))
+    musicSitesLoaded.value = true
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+/** 查询常规搜索的默认范围。 */
 async function querySelectedSites() {
   try {
     const result = await getSharedConfiguration<{ value?: number[] }>('system/setting/public/IndexerSites')
@@ -103,10 +123,13 @@ async function querySelectedSites() {
   }
 }
 
-// 保存用户选中的站点
-async function saveSelectedSites() {
+/** 只提交当前卡片的站点，不覆盖另一类搜索的草稿。 */
+async function saveSelectedSites(music = false) {
+  if (music && (!musicEnabled.value || !musicSitesLoaded.value)) return
+  const key = music ? 'MusicIndexerSites' : 'IndexerSites'
+  const selected = music ? selectedMusicSites : selectedSites
   try {
-    await api.post('system/setting/IndexerSites', selectedSites.value, { feedback: 'silent' })
+    await api.post(`system/setting/${key}`, selected.value, { feedback: 'silent' })
     $toast.success('搜索站点保存成功')
   } catch (error) {
     console.log(error)
@@ -114,7 +137,7 @@ async function saveSelectedSites() {
   }
 }
 
-// 调用API查询设置
+/** 读取数据源和规则组。 */
 async function loadSearchSetting() {
   try {
     const result1 = await api.get<{ value?: string }>('system/setting/SEARCH_SOURCE')
@@ -131,7 +154,7 @@ async function loadSearchSetting() {
   }
 }
 
-// 调用API保存设置
+/** 保存搜索面板负责的环境配置。 */
 async function saveSystemSetting(value: Record<string, unknown>) {
   try {
     await api.post('system/env', value, { feedback: 'silent' })
@@ -141,7 +164,7 @@ async function saveSystemSetting(value: Record<string, unknown>) {
   }
 }
 
-// 调用API保存设置
+/** 分项提交搜索基础配置，失败时保留草稿。 */
 async function saveSearchSetting() {
   try {
     await api.post('system/setting/SEARCH_SOURCE', selectedMediaSource.value.join(','), { feedback: 'silent' })
@@ -206,10 +229,15 @@ async function loadPageData(refresh = false) {
     querySites(),
     queryFilterRuleGroups(),
     querySelectedSites(),
+    queryMusicScope(refresh),
     loadSearchSetting(),
     loadSystemSettings(refresh),
   ])
 }
+
+watch(musicEnabled, enabled => {
+  if (enabled) void queryMusicScope(true)
+})
 
 onMounted(() => {
   loadPageData()
@@ -266,16 +294,6 @@ useSilentSettingRefresh(() => loadPageData(true), {
                 :hint="t('setting.search.downloadLabelHint')"
                 persistent-hint
                 prepend-inner-icon="mdi-tag"
-              />
-            </VCol>
-            <VCol cols="12" md="6">
-              <VCombobox
-                v-model="SystemSettings.Basic.AUTO_DOWNLOAD_USER"
-                :label="t('setting.search.downloadUser')"
-                :placeholder="t('setting.search.downloadUserPlaceholder')"
-                :hint="t('setting.search.downloadUserHint')"
-                persistent-hint
-                prepend-inner-icon="mdi-account"
               />
             </VCol>
             <VCol cols="12" md="6">
@@ -354,7 +372,41 @@ useSilentSettingRefresh(() => loadPageData(true), {
         <VCardText>
           <VForm @submit.prevent="() => {}">
             <div class="d-flex flex-wrap gap-4 mt-4">
-              <VBtn type="submit" @click="saveSelectedSites" prepend-icon="mdi-content-save">
+              <VBtn type="submit" @click="saveSelectedSites()" prepend-icon="mdi-content-save">
+                {{ t('common.save') }}
+              </VBtn>
+            </div>
+          </VForm>
+        </VCardText>
+      </VCard>
+    </VCol>
+  </VRow>
+  <VRow v-if="musicEnabled && musicSitesLoaded">
+    <VCol cols="12">
+      <VCard>
+        <VCardItem>
+          <VCardTitle>{{ t('setting.search.musicSite') }}</VCardTitle>
+          <VCardSubtitle>{{ t('setting.search.musicSiteDesc') }}</VCardSubtitle>
+        </VCardItem>
+        <VCardText>
+          <span v-if="!musicSites.length" class="text-medium-emphasis">{{ t('site.noSites') }}</span>
+          <VChipGroup v-else v-model="selectedMusicSites" column multiple>
+            <VChip
+              v-for="site in musicSites"
+              :key="site.id"
+              :color="selectedMusicSites.includes(site.id) ? 'primary' : ''"
+              filter
+              variant="outlined"
+              :value="site.id"
+            >
+              {{ site.name }}
+            </VChip>
+          </VChipGroup>
+        </VCardText>
+        <VCardText>
+          <VForm @submit.prevent="() => {}">
+            <div class="d-flex flex-wrap gap-4 mt-4">
+              <VBtn type="submit" @click="saveSelectedSites(true)" prepend-icon="mdi-content-save">
                 {{ t('common.save') }}
               </VBtn>
             </div>

@@ -1,3 +1,6 @@
+import type { NotificationTemplate } from '@/api/notificationTemplateTypes'
+import { ApiRequestError } from '@/api/client'
+import { AxiosError, type AxiosResponse } from 'axios'
 import vuetify from '@/plugins/vuetify'
 import AccountSettingNotification from '@/views/setting/AccountSettingNotification.vue'
 import { fireEvent, screen, waitFor, within } from '@testing-library/vue'
@@ -31,106 +34,42 @@ vi.mock('@/composables/useSilentSettingRefresh', () => ({
   useSilentSettingRefresh: mocks.useSilentSettingRefresh,
 }))
 
-vi.mock('@/components/cards/NotificationChannelCard.vue', async () => {
-  const { defineComponent } = await import('vue')
-  return {
-    default: defineComponent({
-      name: 'NotificationChannelCardStub',
-      props: { notification: { type: Object, required: true } },
-      emits: ['change', 'close'],
-      template: `
-        <section :aria-label="'channel-' + notification.name">
-          <span>{{ notification.name }} / {{ notification.type }}</span>
-          <input
-            :aria-label="'name-' + notification.name"
-            :value="notification.name"
-            @input="$emit('change', { ...notification, name: $event.target.value }, notification.id)"
-          />
-          <button :aria-label="'remove-' + notification.name" @click="$emit('close')">remove</button>
-        </section>
-      `,
-    }),
-  }
-})
-
-vi.mock('vuedraggable', async () => {
-  const { defineComponent, h } = await import('vue')
-  return {
-    default: defineComponent({
-      name: 'DraggableStub',
-      props: { modelValue: { type: Array, default: () => [] } },
-      emits: ['update:modelValue'],
-      setup(props, { emit, slots }) {
-        const reverse = () => emit('update:modelValue', [...props.modelValue].reverse())
-        return () => {
-          const items = props.modelValue as Array<{ name?: string }>
-          return h('div', [
-            h('button', { 'aria-label': 'reverse-channels', onClick: reverse }, 'reverse'),
-            ...items.map(element => slots.item?.({ element })),
-          ])
-        }
-      },
-    }),
-  }
-})
-
-const notificationsFixture: Array<{
-  id?: string
-  name: string
-  type: string
-  enabled: boolean
-  config: Record<string, unknown>
-}> = [
-  { id: 'channel-alpha', name: 'Alpha', type: 'wechatclawbot', enabled: true, config: { token: 'fixture-token' } },
-  { id: 'channel-three', name: '通知3', type: 'telegram', enabled: false, config: {} },
-]
-
 const templateFixture = {
-  organizeSuccess: '{"title":"organized"}',
-  downloadAdded: '{"title":"downloaded"}',
-  subscribeAdded: '{}',
-  subscribeComplete: '{}',
+  organizeSuccess: { 'title': 'organized' },
+  downloadAdded: { 'title': 'downloaded' },
+  subscribeAdded: {},
+  subscribeComplete: {},
 }
 
-const notificationModuleCatalog = [
-  ['DingTalkModule', '钉钉', 'dingtalk'],
-  ['DiscordModule', 'Discord', 'discord'],
-  ['FeishuModule', '飞书', 'feishu'],
-  ['QQBotModule', 'QQ', 'qqbot'],
-  ['SlackModule', 'Slack', 'slack'],
-  ['SynologyChatModule', 'Synology Chat', 'synologychat'],
-  ['TelegramModule', 'Telegram', 'telegram'],
-  ['VoceChatModule', 'VoceChat', 'vocechat'],
-  ['WebPushModule', 'WebPush', 'webpush'],
-  ['WechatModule', '企业微信', 'wechat'],
-  ['WechatClawBotModule', '微信 ClawBot', 'wechatclawbot'],
-].map(([id, name, optionValue]) => ({
-  id,
-  name,
-  name_i18n: name,
-  type: 'notification',
-  subtype: name,
-  option_value: optionValue,
-  enabled: true,
-  active: false,
-}))
+// 后端 build_setting_revision 对完整配置生成的不透明修订标识。
+const templateRevision = 'sha256:ee04ceabc73d5a46c8d7b12ebb06dfe25ea8f3e369f0b16d2d86735c0f559960'
+const missingRevision = 'sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b'
 
-function mockLoadedSettings(channels: typeof notificationsFixture | null = notificationsFixture) {
+function contextEnvelope(
+  configuration: unknown = { value: structuredClone(templateFixture), revision: templateRevision },
+) {
+  return {
+    success: true,
+    data: {
+      configuration,
+      defaults: { title: '{{ title_year }}' },
+      source_label: '下载历史',
+      default_record: { id: '13', label: '默认下载记录' },
+      variables: ['title_year'],
+    },
+  }
+}
+
+function mockLoadedSettings() {
   mocks.apiGet.mockImplementation((endpoint: string) => {
-    if (endpoint === 'system/module-catalog') {
-      return { success: true, data: { modules: notificationModuleCatalog } }
-    }
-    if (endpoint === 'system/setting/Notifications') {
-      return { success: true, data: { value: structuredClone(channels) } }
-    }
     if (endpoint === 'system/setting/NotificationSwitchs') {
       return { success: true, data: { value: [{ type: '资源下载', action: 'user' }] } }
     }
     if (endpoint === 'system/setting/NotificationSendTime') {
       return { success: true, data: { value: { start: '08:30', end: '22:00' } } }
     }
-    if (endpoint === 'system/setting/NotificationTemplates') {
-      return { success: true, data: { value: structuredClone(templateFixture) } }
+    if (/^system\/notification\/template\/[^/]+\/context$/.test(endpoint)) {
+      return contextEnvelope()
     }
     throw new Error(`Unexpected GET ${endpoint}`)
   })
@@ -154,8 +93,7 @@ function getCard(title: string) {
 function getDialogEvents() {
   return mocks.openSharedDialog.mock.calls.at(-1)?.[2] as {
     close: () => void
-    save: (value: string) => Promise<void>
-    'update:content': (value: string) => void
+    save: (value: NotificationTemplate) => Promise<void>
     'update:modelValue': (value: boolean) => void
   }
 }
@@ -174,52 +112,157 @@ describe('AccountSettingNotification', () => {
     mockLoadedSettings()
   })
 
+  it('opens with one context request carrying both the configuration revision and initial scene data', async () => {
+    const user = userEvent.setup()
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    mocks.apiGet.mockClear()
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
+    expect(mocks.apiGet).toHaveBeenCalledTimes(1)
+    expect(mocks.apiGet).toHaveBeenCalledWith('system/notification/template/downloadAdded/context', expect.any(Object))
+    expect(mocks.openSharedDialog.mock.calls[0]?.[1]).toMatchObject({
+      content: templateFixture.downloadAdded,
+      initialContext: contextEnvelope().data,
+    })
+    getDialogEvents().close()
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledTimes(2))
+    expect(mocks.apiGet).toHaveBeenCalledTimes(2)
+    expect(mocks.apiGet.mock.calls.some(([endpoint]) => endpoint === 'system/setting/NotificationTemplates')).toBe(
+      false,
+    )
+  })
+
   it('模板读取逆序完成时只打开最后选择的模板并保存到相同目标', async () => {
     const user = userEvent.setup()
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
     const pending: Array<(value: unknown) => void> = []
     mocks.apiGet.mockImplementation(() => new Promise(resolve => pending.push(resolve)))
     await user.click(screen.getByRole('button', { name: /资源入库/ }))
     await user.click(screen.getByRole('button', { name: /资源下载/ }))
     expect(pending).toHaveLength(2)
-    pending[1]({ success: true, data: { value: templateFixture } })
+    pending[1](contextEnvelope({ value: templateFixture, revision: templateRevision }))
     await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
-    pending[0]({ success: true, data: { value: templateFixture } })
+    pending[0](contextEnvelope({ value: templateFixture, revision: 'obsolete-revision' }))
     await flushPromises()
     await waitFor(() => expect(mocks.openSharedDialog.mock.calls.at(-1)?.[1].templateType).toBe('downloadAdded'))
     expect(mocks.openSharedDialog).toHaveBeenCalledOnce()
-    await getDialogEvents().save('edited-download')
-    expect(mocks.apiPost).toHaveBeenCalledWith('system/setting/NotificationTemplates', {
-      ...templateFixture,
-      downloadAdded: 'edited-download',
-    })
+    await getDialogEvents().save({ title: 'edited-download' })
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      'system/setting/NotificationTemplates',
+      {
+        ...templateFixture,
+        downloadAdded: { title: 'edited-download' },
+      },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
   })
 
   it('旧模板的延迟保存回调不能覆盖当前模板或关闭新编辑器', async () => {
     const user = userEvent.setup()
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
     await user.click(screen.getByRole('button', { name: /资源入库/ }))
     await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
     const oldEvents = getDialogEvents()
     await user.click(screen.getByRole('button', { name: /资源下载/ }))
     await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledTimes(2))
-    await oldEvents.save('stale-organize')
+    await oldEvents.save({ title: 'stale-organize' })
     expect(mocks.apiPost).not.toHaveBeenCalled()
-    await getDialogEvents().save('current-download')
-    expect(mocks.apiPost).toHaveBeenCalledWith('system/setting/NotificationTemplates', {
-      ...templateFixture,
-      downloadAdded: 'current-download',
-    })
+    await getDialogEvents().save({ title: 'current-download' })
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      'system/setting/NotificationTemplates',
+      {
+        ...templateFixture,
+        downloadAdded: { title: 'current-download' },
+      },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
   })
 
-  it('已提交的旧模板保存完成时不会关闭后来打开的新编辑器', async () => {
+  it.each(['success', 'failure'] as const)(
+    '旧模板保存 %s 的晚到回调不能修改新编辑器的保存状态或草稿',
+    async outcome => {
+      const user = userEvent.setup()
+      await renderNotificationSettings()
+      await screen.findByLabelText('开始时间')
+      await user.click(screen.getByRole('button', { name: /资源入库/ }))
+      await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
+      let finishOldSave!: (value: unknown) => void
+      let failOldSave!: (error: Error) => void
+      let finishCurrentSave!: (value: unknown) => void
+      mocks.apiPost
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              finishOldSave = resolve
+              failOldSave = reject
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              finishCurrentSave = resolve
+            }),
+        )
+      const oldSaving = getDialogEvents().save({ title: 'edited-organize' })
+      await user.click(screen.getByRole('button', { name: /资源下载/ }))
+      await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledTimes(2))
+      const currentController = mocks.openSharedDialog.mock.results.at(-1)?.value
+      expect(mocks.openSharedDialog.mock.calls.at(-1)?.[1]).toEqual(
+        expect.objectContaining({ content: templateFixture.downloadAdded, saving: false, saveError: '' }),
+      )
+      const currentEvents = getDialogEvents()
+      const currentSaving = currentEvents.save({ title: 'edited-download' })
+      expect(currentController.updateProps).toHaveBeenCalledExactlyOnceWith({ saving: true, saveError: '' })
+
+      if (outcome === 'success') finishOldSave({ success: true })
+      else failOldSave(new Error('old save failed'))
+      await oldSaving
+
+      expect(currentController.close).not.toHaveBeenCalled()
+      expect(currentController.updateProps).toHaveBeenCalledTimes(1)
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+      await currentEvents.save({ title: 'duplicate-download' })
+      expect(mocks.apiPost).toHaveBeenCalledTimes(2)
+      expect(mocks.apiPost).toHaveBeenNthCalledWith(
+        1,
+        'system/setting/NotificationTemplates',
+        {
+          ...templateFixture,
+          organizeSuccess: { title: 'edited-organize' },
+        },
+        { timeout: 15_000, params: { expected_revision: templateRevision } },
+      )
+      expect(mocks.apiPost).toHaveBeenNthCalledWith(
+        2,
+        'system/setting/NotificationTemplates',
+        {
+          ...templateFixture,
+          downloadAdded: { title: 'edited-download' },
+        },
+        { timeout: 15_000, params: { expected_revision: templateRevision } },
+      )
+
+      finishCurrentSave({ success: true })
+      await currentSaving
+      expect(currentController.close).toHaveBeenCalledOnce()
+      expect(mocks.toastSuccess).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('publishes saving state and submits a merged template only once while saving', async () => {
     const user = userEvent.setup()
+    const controller = createDialogController()
+    mocks.openSharedDialog.mockReturnValue(controller)
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
     await user.click(screen.getByRole('button', { name: /资源入库/ }))
     await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
+    expect(mocks.openSharedDialog.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ saving: false, saveError: '' }))
     let finishSave!: (value: unknown) => void
     mocks.apiPost.mockImplementationOnce(
       () =>
@@ -227,24 +270,102 @@ describe('AccountSettingNotification', () => {
           finishSave = resolve
         }),
     )
-    const saving = getDialogEvents().save('edited-organize')
-    await user.click(screen.getByRole('button', { name: /资源下载/ }))
-    await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledTimes(2))
-    const currentController = mocks.openSharedDialog.mock.results.at(-1)?.value
+    const content: NotificationTemplate = {
+      title: '{{ source.name }}',
+      rich_message: '<b>{{ source.name }}</b>',
+    }
+    const events = getDialogEvents()
+    const saving = events.save(content)
+    expect(controller.updateProps).toHaveBeenCalledExactlyOnceWith({ saving: true, saveError: '' })
+    await events.save({ title: 'duplicate draft' })
+    expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith(
+      'system/setting/NotificationTemplates',
+      {
+        ...templateFixture,
+        organizeSuccess: content,
+      },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
+    expect(controller.close).not.toHaveBeenCalled()
+
     finishSave({ success: true })
     await saving
-    expect(currentController.close).not.toHaveBeenCalled()
-    expect(mocks.apiPost).toHaveBeenCalledWith('system/setting/NotificationTemplates', {
-      ...templateFixture,
-      organizeSuccess: 'edited-organize',
-    })
+    expect(controller.close).toHaveBeenCalledOnce()
+    expect(mocks.useSilentSettingRefresh.mock.calls[0]?.[1].active.value).toBe(true)
+  })
+
+  it('preserves the missing configuration revision and stores an empty scene object when restoring defaults', async () => {
+    const user = userEvent.setup()
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    mocks.apiGet.mockResolvedValueOnce(contextEnvelope({ value: null, revision: missingRevision }))
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
+    expect(mocks.openSharedDialog.mock.calls[0]?.[1].content).toEqual({})
+    await getDialogEvents().save({})
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      'system/setting/NotificationTemplates',
+      { downloadAdded: {} },
+      { timeout: 15_000, params: { expected_revision: missingRevision } },
+    )
+  })
+
+  it.each([
+    {},
+    null,
+    { value: undefined, revision: templateRevision },
+    { value: {} },
+    { value: {}, revision: null },
+    { value: {}, revision: '' },
+  ])('refuses a malformed settings response instead of treating it as a missing record: %j', async response => {
+    const user = userEvent.setup()
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    mocks.apiGet.mockResolvedValueOnce(contextEnvelope(response))
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('模板加载失败！'))
+    expect(mocks.openSharedDialog).not.toHaveBeenCalled()
+    expect(mocks.apiPost).not.toHaveBeenCalled()
+  })
+
+  it('refuses to open or overwrite a scene containing an unknown property', async () => {
+    const value = { downloadAdded: { title: '保存的原标题', unknown: 'extra' } }
+    const user = userEvent.setup()
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    mocks.apiGet.mockResolvedValueOnce(contextEnvelope({ value, revision: templateRevision }))
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('模板加载失败！'))
+    expect(mocks.openSharedDialog).not.toHaveBeenCalled()
+    expect(mocks.apiPost).not.toHaveBeenCalled()
+  })
+
+  it('keeps the draft and revision condition on a concurrent administrator conflict, prompting a reload', async () => {
+    const user = userEvent.setup()
+    const controller = createDialogController()
+    mocks.openSharedDialog.mockReturnValue(controller)
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    await user.click(screen.getByRole('button', { name: /资源下载/ }))
+    await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
+    mocks.apiPost.mockRejectedValueOnce(new ApiRequestError('Conflict', { response: { status: 409 } as AxiosResponse }))
+    const draft = { title: 'My unsaved title', text: '', rich_message: '' }
+    await getDialogEvents().save(draft)
+    expect(controller.close).not.toHaveBeenCalled()
+    expect(controller.updateProps).toHaveBeenCalledWith({ saveError: expect.stringContaining('重新打开') })
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      'system/setting/NotificationTemplates',
+      { ...templateFixture, downloadAdded: draft },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
   })
 
   it('loads owned settings, adds missing switch defaults, and follows active refresh state', async () => {
     const { rerender } = await renderNotificationSettings()
 
-    expect(await screen.findByText('Alpha / wechatclawbot')).toBeInTheDocument()
-    expect(screen.getByText('通知3 / telegram')).toBeInTheDocument()
+    expect(await screen.findByLabelText('开始时间')).toBeInTheDocument()
+    expect(mocks.apiGet).not.toHaveBeenCalledWith('system/setting/Notifications')
     expect(screen.getByLabelText('开始时间')).toHaveValue('08:30')
     expect(screen.getByLabelText('结束时间')).toHaveValue('22:00')
     expect(getCard('通知发送范围').getAllByRole('radiogroup')).toHaveLength(9)
@@ -253,193 +374,6 @@ describe('AccountSettingNotification', () => {
     expect(refreshOptions.active.value).toBe(true)
     await rerender({ active: false })
     expect(refreshOptions.active.value).toBe(false)
-  })
-
-  it('keeps the backend legacy identity when renaming a channel without an id', async () => {
-    mockLoadedSettings([{ name: 'Alpha', type: 'wechatclawbot', enabled: true, config: {} }])
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-
-    await fireEvent.update(screen.getByLabelText('name-Alpha'), 'Beta')
-    await user.click(getCard('通知渠道').getByRole('button', { name: '保存' }))
-
-    await waitFor(() =>
-      expect(mocks.apiPost).toHaveBeenCalledWith('notification/config', [
-        expect.objectContaining({ id: 'legacy-wechatclawbot-Alpha', name: 'Beta' }),
-      ]),
-    )
-  })
-
-  it('treats a null notification configuration as empty and allows the first channel to be saved', async () => {
-    mockLoadedSettings(null)
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-
-    await waitFor(() => expect(mocks.apiGet).toHaveBeenCalledWith('system/setting/Notifications'))
-    expect(screen.queryByText('加载通知渠道失败，请刷新后重试')).not.toBeInTheDocument()
-
-    const channelCard = getCard('通知渠道')
-    await user.click(channelCard.getAllByRole('button').at(-1)!)
-    await user.click(await screen.findByText('Telegram', { selector: '.v-list-item-title' }))
-    expect(screen.getByText('通知1 / telegram')).toBeInTheDocument()
-
-    await user.click(channelCard.getAllByRole('button').at(-1)!)
-    await user.click(await screen.findByText('Telegram', { selector: '.v-list-item-title' }))
-    expect(screen.getByText('通知2 / telegram')).toBeInTheDocument()
-
-    await user.click(channelCard.getByRole('button', { name: '保存' }))
-    await waitFor(() =>
-      expect(mocks.apiPost).toHaveBeenCalledWith('notification/config', [
-        expect.objectContaining({ id: expect.any(String), name: '通知1', type: 'telegram' }),
-        expect.objectContaining({ id: expect.any(String), name: '通知2', type: 'telegram' }),
-      ]),
-    )
-  })
-
-  it('creates a unique automatic channel name, removes channels, and saves the current order once', async () => {
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-    const channelCard = getCard('通知渠道')
-
-    const buttons = channelCard.getAllByRole('button')
-    await user.click(buttons.at(-1)!)
-    await user.click(await screen.findByText('企业微信', { selector: '.v-list-item-title' }))
-    expect(screen.getByText('通知4 / wechat')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'remove-通知3' }))
-    await user.click(screen.getByRole('button', { name: 'reverse-channels' }))
-    await user.click(channelCard.getByRole('button', { name: '保存' }))
-
-    await waitFor(() => {
-      expect(mocks.apiPost).toHaveBeenCalledWith('notification/config', [
-        expect.objectContaining({ id: expect.any(String), name: '通知4', type: 'wechat' }),
-        expect.objectContaining({ id: 'channel-alpha', name: 'Alpha', type: 'wechatclawbot' }),
-      ])
-    })
-    expect(mocks.apiPost).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('通知设置保存成功'))
-  })
-
-  it('trims channel names and rejects case-insensitive duplicates before saving', async () => {
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-
-    await fireEvent.update(screen.getByLabelText('name-Alpha'), ' 通知3 ')
-    expect(mocks.toastError).toHaveBeenCalledWith('通知渠道【通知3】已存在')
-    expect(screen.getByText('Alpha / wechatclawbot')).toBeInTheDocument()
-
-    await fireEvent.update(screen.getByLabelText('name-Alpha'), '  Beta  ')
-    expect(screen.getByText('Beta / wechatclawbot')).toBeInTheDocument()
-    await user.click(getCard('通知渠道').getByRole('button', { name: '保存' }))
-
-    await waitFor(() =>
-      expect(mocks.apiPost).toHaveBeenCalledWith(
-        'notification/config',
-        expect.arrayContaining([expect.objectContaining({ id: 'channel-alpha', name: 'Beta' })]),
-      ),
-    )
-  })
-
-  it('keeps the current channels and disables saving when loading fails', async () => {
-    mocks.apiGet.mockImplementation((endpoint: string) => {
-      if (endpoint === 'system/module-catalog') {
-        return { success: true, data: { modules: notificationModuleCatalog } }
-      }
-      if (endpoint === 'system/setting/Notifications') throw new Error('notifications unavailable')
-      if (endpoint === 'system/setting/NotificationSwitchs') {
-        return { success: true, data: { value: [{ type: '资源下载', action: 'user' }] } }
-      }
-      if (endpoint === 'system/setting/NotificationSendTime') {
-        return { success: true, data: { value: { start: '08:30', end: '22:00' } } }
-      }
-      if (endpoint === 'system/setting/NotificationTemplates') {
-        return { success: true, data: { value: structuredClone(templateFixture) } }
-      }
-      throw new Error(`Unexpected GET ${endpoint}`)
-    })
-
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    expect(await screen.findByText('加载通知渠道失败，请刷新后重试')).toBeInTheDocument()
-    const save = getCard('通知渠道').getByRole('button', { name: '保存' })
-    expect(save).toBeDisabled()
-
-    await user.click(save)
-    expect(mocks.apiPost).not.toHaveBeenCalled()
-  })
-
-  it('prevents duplicate channel saves while the request is pending', async () => {
-    let resolveSave!: (value: unknown) => void
-    mocks.apiPost.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          resolveSave = resolve
-        }),
-    )
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-    const save = getCard('通知渠道').getByRole('button', { name: '保存' })
-
-    await user.click(save)
-    await user.click(save)
-    expect(mocks.apiPost).toHaveBeenCalledTimes(1)
-
-    resolveSave({ success: true, data: { value: structuredClone(notificationsFixture) } })
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('通知设置保存成功'))
-  })
-
-  it('offers DingTalk as a native notification channel', async () => {
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-
-    const channelCard = getCard('通知渠道')
-    await user.click(channelCard.getAllByRole('button').at(-1)!)
-    await user.click(await screen.findByText('钉钉', { selector: '.v-list-item-title' }))
-
-    expect(screen.getByText('通知4 / dingtalk')).toBeInTheDocument()
-  })
-
-  it('submits chained ClawBot renames and migration cleanup in one configuration request', async () => {
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-
-    await fireEvent.update(screen.getByLabelText('name-Alpha'), 'Beta')
-    await fireEvent.update(await screen.findByLabelText('name-Beta'), 'Gamma')
-    await user.click(getCard('通知渠道').getByRole('button', { name: '保存' }))
-
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledTimes(1))
-    expect(mocks.apiPost).toHaveBeenCalledWith(
-      'notification/config',
-      expect.arrayContaining([expect.objectContaining({ name: 'Gamma', type: 'wechatclawbot' })]),
-    )
-  })
-
-  it('keeps a failed configuration request editable and retries it as one request', async () => {
-    const user = userEvent.setup()
-    await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
-    await fireEvent.update(screen.getByLabelText('name-Alpha'), 'Beta')
-    const save = getCard('通知渠道').getByRole('button', { name: '保存' })
-
-    mocks.apiPost.mockRejectedValueOnce(new Error('configuration failed'))
-    await user.click(save)
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('通知设置保存失败！'))
-    expect(mocks.apiPost).toHaveBeenCalledTimes(1)
-
-    mocks.apiPost.mockClear()
-    mocks.apiPost.mockResolvedValue({ success: true })
-    await user.click(save)
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledTimes(1))
-    expect(mocks.apiPost).toHaveBeenCalledWith(
-      'notification/config',
-      expect.arrayContaining([expect.objectContaining({ name: 'Beta' })]),
-    )
   })
 
   it('loads, edits, and saves a template while pausing refresh and following the active theme', async () => {
@@ -452,7 +386,7 @@ describe('AccountSettingNotification', () => {
     try {
       const user = userEvent.setup()
       await renderNotificationSettings()
-      await screen.findByText('Alpha / wechatclawbot')
+      await screen.findByLabelText('开始时间')
       const templateButton = screen.getByRole('button', { name: /资源入库/ })
       await user.click(templateButton)
 
@@ -462,15 +396,18 @@ describe('AccountSettingNotification', () => {
       )
       expect(mocks.useSilentSettingRefresh.mock.calls[0]?.[1].active.value).toBe(false)
 
-      getDialogEvents()['update:content']('{"title":"updated"}')
       vuetify.theme.global.name.value = 'dark'
       await waitFor(() => expect(controller.updateProps).toHaveBeenCalledWith({ editorTheme: 'github_dark' }))
-      await getDialogEvents().save('{"title":"updated"}')
+      await getDialogEvents().save({ 'title': 'updated' })
 
-      expect(mocks.apiPost).toHaveBeenCalledWith('system/setting/NotificationTemplates', {
-        ...templateFixture,
-        organizeSuccess: '{"title":"updated"}',
-      })
+      expect(mocks.apiPost).toHaveBeenCalledWith(
+        'system/setting/NotificationTemplates',
+        {
+          ...templateFixture,
+          organizeSuccess: { 'title': 'updated' },
+        },
+        { timeout: 15_000, params: { expected_revision: templateRevision } },
+      )
       expect(mocks.toastSuccess).toHaveBeenCalledWith('模板保存成功')
       expect(controller.close).toHaveBeenCalledOnce()
     } finally {
@@ -478,23 +415,63 @@ describe('AccountSettingNotification', () => {
     }
   })
 
-  it('keeps the template editor open when saving fails and reports load failures', async () => {
+  it('unlocks the draft after a save timeout, retries with its revision, and reports load failures', async () => {
     const user = userEvent.setup()
     const controller = createDialogController()
     mocks.openSharedDialog.mockReturnValue(controller)
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
     const templateButton = screen.getByRole('button', { name: /资源下载/ })
     await user.click(templateButton)
     await waitFor(() => expect(mocks.openSharedDialog).toHaveBeenCalledOnce())
 
-    mocks.apiPost.mockRejectedValueOnce(new Error('offline'))
-    await getDialogEvents().save('{"title":"failed"}')
+    const content = { 'title': '{{ source.name }}', 'rich_message': 'retained draft' }
+    mocks.apiPost.mockRejectedValueOnce(new AxiosError('timeout of 15000ms exceeded', 'ECONNABORTED'))
+    await getDialogEvents().save(content)
     expect(mocks.toastError).toHaveBeenCalledWith('模板保存失败！')
     expect(controller.close).not.toHaveBeenCalled()
+    expect(controller.updateProps.mock.calls).toEqual([
+      [{ saving: true, saveError: '' }],
+      [{ saveError: expect.stringMatching(/\S/) }],
+      [{ saving: false }],
+    ])
+    expect(mocks.useSilentSettingRefresh.mock.calls[0]?.[1].active.value).toBe(false)
+
+    const retryContent = { 'title': 'retry', 'rich_message': 'retained draft' }
+    let finishRetry!: (value: unknown) => void
+    mocks.apiPost.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishRetry = resolve
+        }),
+    )
+    const retry = getDialogEvents().save(retryContent)
+    expect(controller.updateProps).toHaveBeenLastCalledWith({ saving: true, saveError: '' })
+    expect(mocks.apiPost).toHaveBeenCalledTimes(2)
+    expect(mocks.apiPost).toHaveBeenNthCalledWith(
+      1,
+      'system/setting/NotificationTemplates',
+      {
+        ...templateFixture,
+        downloadAdded: content,
+      },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
+    expect(mocks.apiPost).toHaveBeenNthCalledWith(
+      2,
+      'system/setting/NotificationTemplates',
+      {
+        ...templateFixture,
+        downloadAdded: retryContent,
+      },
+      { timeout: 15_000, params: { expected_revision: templateRevision } },
+    )
+    finishRetry({ success: true })
+    await retry
+    expect(controller.close).toHaveBeenCalledOnce()
 
     mocks.apiGet.mockImplementation((endpoint: string) => {
-      if (endpoint === 'system/setting/NotificationTemplates') throw new Error('offline')
+      if (/^system\/notification\/template\/[^/]+\/context$/.test(endpoint)) throw new Error('offline')
       return mockLoadedSettings()
     })
     mocks.openSharedDialog.mockClear()
@@ -506,7 +483,7 @@ describe('AccountSettingNotification', () => {
   it('saves edited notification time and merged message scope payloads', async () => {
     const user = userEvent.setup()
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
 
     await fireEvent.update(screen.getByLabelText('开始时间'), '09:15')
     await fireEvent.update(screen.getByLabelText('结束时间'), '21:45')
@@ -522,9 +499,9 @@ describe('AccountSettingNotification', () => {
     expect(mocks.apiPost).toHaveBeenCalledWith(
       'system/setting/NotificationSwitchs',
       expect.arrayContaining([
-        { type: '资源下载', action: 'admin' },
-        { type: '智能体', action: 'admin' },
-        { type: '其它', action: 'admin' },
+        { type: '资源下载', action: 'admin', missing_user: 'admin' },
+        { type: '智能体', action: 'admin', missing_user: 'admin' },
+        { type: '其它', action: 'admin', missing_user: 'admin' },
       ]),
     )
     expect(mocks.toastSuccess).toHaveBeenCalledWith('通知发送时间保存成功')
@@ -534,7 +511,7 @@ describe('AccountSettingNotification', () => {
   it('reports HTTP failures when saving notification time or message scopes', async () => {
     const user = userEvent.setup()
     await renderNotificationSettings()
-    await screen.findByText('Alpha / wechatclawbot')
+    await screen.findByLabelText('开始时间')
 
     mocks.apiPost.mockRejectedValueOnce(new Error('offline'))
     await user.click(getCard('通知发送时间').getByRole('button', { name: '保存' }))
@@ -543,5 +520,23 @@ describe('AccountSettingNotification', () => {
     mocks.apiPost.mockRejectedValueOnce(new Error('offline'))
     await user.click(getCard('通知发送范围').getByRole('button', { name: '保存' }))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('消息类型开关保存失败！'))
+  })
+  it('按消息类型保存无操作用户策略，非个人通知禁用该设置但保留选择', async () => {
+    const user = userEvent.setup()
+    await renderNotificationSettings()
+    await screen.findByLabelText('开始时间')
+    const scope = getCard('通知发送范围')
+    const selects = scope.getAllByRole('combobox')
+    expect(selects[0].closest('.v-select')!.querySelector('input')).not.toBeDisabled()
+    expect(selects[3].closest('.v-select')!.querySelector('input')).toBeDisabled()
+    await user.click(selects[0])
+    await user.click(await screen.findByRole('option', { name: '跳过个人通知' }))
+    await user.click(scope.getAllByRole('radio', { name: '仅管理员' })[0])
+    expect(selects[0].closest('.v-select')!.querySelector('input')).toBeDisabled()
+    await user.click(scope.getByRole('button', { name: '保存' }))
+    expect(mocks.apiPost).toHaveBeenCalledWith(
+      'system/setting/NotificationSwitchs',
+      expect.arrayContaining([{ type: '资源下载', action: 'admin', missing_user: 'skip' }]),
+    )
   })
 })

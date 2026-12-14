@@ -1,5 +1,6 @@
 <!-- eslint-disable sonarjs/no-duplicate-string -->
 <script lang="ts" setup>
+import { isMusicEnabled } from '@/utils/musicFeature'
 import { getSharedConfiguration } from '@/api/configuration'
 import type { NativeStandaloneMenuBinding } from '@/native/standalone'
 import { useToast } from 'vue-toastification'
@@ -53,8 +54,8 @@ const systemSettingsDefaults = {
     DB_TYPE: 'sqlite',
     APP_DOMAIN: null,
     API_TOKEN: null,
-    WALLPAPER: '',
-    WALLPAPER_ROTATION_INTERVAL: 15,
+    WALLPAPER: 'tmdb',
+    WALLPAPER_ROTATION_INTERVAL: 60,
     WALLPAPER_IMAGE_URL: null,
     GITHUB_TOKEN: null,
     CUSTOMIZE_WALLPAPER_API_URL: null,
@@ -152,6 +153,8 @@ const systemSettingsDefaults = {
     MUSIC_ARTIST_CANONICAL_NAME: false,
     MUSIC_ARTIST_NAME_FALLBACK: 'zh_then_latin',
     MUSIC_LYRICS_TO_SIMPLIFIED: false,
+    MUSIC_ENABLE: true,
+    MUSIC_SITE_ACCESS_ENABLE: false,
     MUSIC_CUE_ENABLE: true,
     MUSIC_TRACK_MATCH: 'strict',
     MUSIC_LOCAL_COVER_ENABLE: true,
@@ -307,6 +310,8 @@ const $toast = useToast()
 const advancedDialog = ref(false)
 // 前端可独立更新；旧后端未声明此设置时不展示或提交未知字段。
 const knowledgeSettingAvailable = ref(false)
+// 前端可独立升级；旧后端未声明保留站点访问时不展示或提交该字段。
+const musicSiteAccessSettingAvailable = ref(false)
 
 interface ModuleSettingInfo {
   id: string
@@ -320,6 +325,14 @@ interface ModuleSettingInfo {
 
 const moduleSettings = ref<ModuleSettingInfo[]>([])
 const moduleSettingsLoaded = ref(false)
+/** 关闭音乐后移除专属模块；空列表不保留标题和说明。 */
+const visibleModuleSettings = computed(() =>
+  moduleSettings.value.filter(
+    item =>
+      SystemSettings.value.Advanced.MUSIC_ENABLE ||
+      !['MusicBrainzModule', 'ListenBrainzModule', 'TheAudioDbModule', 'AmllModule', 'LrclibModule'].includes(item.id),
+  ),
+)
 const savingModuleIds = ref(new Set<string>())
 let moduleToggleRequest: Promise<void> = Promise.resolve()
 
@@ -938,6 +951,7 @@ async function loadSystemSettings(refresh = false) {
   try {
     const result = await getSharedConfiguration<Record<string, unknown>>('system/env', refresh)
     knowledgeSettingAvailable.value = typeof result.AI_AGENT_KNOWLEDGE_ENABLE === 'boolean'
+    musicSiteAccessSettingAvailable.value = typeof result.MUSIC_SITE_ACCESS_ENABLE === 'boolean'
     const defaultSyncInterval = Number(result.MEDIASERVER_SYNC_INTERVAL ?? Number.NaN)
     legacyMediaServerSyncInterval.value = Number.isFinite(defaultSyncInterval) ? defaultSyncInterval : null
     // 将API返回的值赋值给SystemSettings
@@ -1124,7 +1138,7 @@ async function testLlmConnection() {
   }
 }
 
-// 保存高级设置
+/** 保存高级设置及刮削偏好，兼容未声明新选项的旧后端。 */
 async function saveAdvancedSettings() {
   if (!normalizeDbBackupSettings()) return
   if (rustAccelRequired.value) SystemSettings.value.Advanced.RUST_ACCEL = true
@@ -1139,12 +1153,14 @@ async function saveAdvancedSettings() {
   // 同时保存高级设置和刮削开关设置
   const advancedSettings: Record<string, unknown> = { ...SystemSettings.value.Advanced }
   if (!knowledgeSettingAvailable.value) delete advancedSettings.AI_AGENT_KNOWLEDGE_ENABLE
+  if (!musicSiteAccessSettingAvailable.value) delete advancedSettings.MUSIC_SITE_ACCESS_ENABLE
   const advancedResult = await saveSystemSetting(advancedSettings)
   const scrapingResult = await saveScrapingSwitchs()
 
   if (advancedResult) {
     globalSettingsStore.setData({
       ...globalSettingsStore.getData,
+      MUSIC_ENABLE: SystemSettings.value.Advanced.MUSIC_ENABLE,
       BANGUMI_PROXY_ENABLE: SystemSettings.value.Advanced.BANGUMI_PROXY_ENABLE,
       BANGUMI_IMAGE_DOMAIN: SystemSettings.value.Advanced.BANGUMI_IMAGE_DOMAIN,
       // 头像菜单的社区勋章入口读这个开关，保存后立即生效，不必重新登录
@@ -2394,6 +2410,7 @@ function onPosterProxyChange(value: unknown) {
           >
             <template #item="{ element }">
               <MediaServerCard
+                v-if="isMusicEnabled() || element.type !== 'navidrome'"
                 :mediaserver="element"
                 :mediaservers="mediaServers"
                 :default-sync-interval="legacyMediaServerSyncInterval ?? undefined"
@@ -2589,7 +2606,29 @@ function onPosterProxyChange(value: unknown) {
           </VWindowItem>
           <VWindowItem value="media">
             <div>
-              <section class="media-settings-section" aria-labelledby="media-settings-modules">
+              <VRow class="music-feature-setting">
+                <VCol cols="12">
+                  <VSwitch
+                    v-model="SystemSettings.Advanced.MUSIC_ENABLE"
+                    :label="t('setting.system.musicEnable')"
+                    :hint="t('setting.system.musicEnableHint')"
+                    persistent-hint
+                  />
+                </VCol>
+                <VCol v-if="musicSiteAccessSettingAvailable && !SystemSettings.Advanced.MUSIC_ENABLE" cols="12">
+                  <VSwitch
+                    v-model="SystemSettings.Advanced.MUSIC_SITE_ACCESS_ENABLE"
+                    :label="t('setting.system.musicSiteAccessEnable')"
+                    :hint="t('setting.system.musicSiteAccessEnableHint')"
+                    persistent-hint
+                  />
+                </VCol>
+              </VRow>
+              <section
+                v-if="!moduleSettingsLoaded || visibleModuleSettings.length"
+                class="media-settings-section"
+                aria-labelledby="media-settings-modules"
+              >
                 <div class="mb-5">
                   <h3 id="media-settings-modules" class="text-subtitle-1 font-weight-medium d-flex align-center mb-1">
                     <VIcon icon="mdi-puzzle-outline" size="20" class="me-2" aria-hidden="true" />
@@ -2603,7 +2642,7 @@ function onPosterProxyChange(value: unknown) {
                   {{ t('setting.system.modulesLoadFailed') }}
                 </VAlert>
                 <VRow v-else>
-                  <VCol v-for="item in moduleSettings" :key="item.id" cols="12" md="6">
+                  <VCol v-for="item in visibleModuleSettings" :key="item.id" cols="12" md="6">
                     <VSwitch
                       v-model="item.enabled"
                       :label="item.name_i18n || item.name"
@@ -2794,7 +2833,11 @@ function onPosterProxyChange(value: unknown) {
                 </VRow>
               </section>
 
-              <section class="media-settings-section" aria-labelledby="media-settings-music">
+              <section
+                v-if="SystemSettings.Advanced.MUSIC_ENABLE"
+                class="media-settings-section"
+                aria-labelledby="media-settings-music"
+              >
                 <div class="mb-5">
                   <h3 id="media-settings-music" class="text-subtitle-1 font-weight-medium d-flex align-center mb-1">
                     <VIcon icon="mdi-music" size="20" class="me-2" aria-hidden="true" />
@@ -2804,7 +2847,8 @@ function onPosterProxyChange(value: unknown) {
                     {{ t('setting.system.mediaGroups.music.description') }}
                   </p>
                 </div>
-                <VRow>
+
+                <VRow v-if="SystemSettings.Advanced.MUSIC_ENABLE">
                   <VCol cols="12" md="6">
                     <VTextField
                       v-model="SystemSettings.Advanced.ACOUSTID_API_KEY"
@@ -2922,7 +2966,11 @@ function onPosterProxyChange(value: unknown) {
                 </VRow>
               </section>
 
-              <section class="media-settings-section" aria-labelledby="media-settings-lyrics">
+              <section
+                v-if="SystemSettings.Advanced.MUSIC_ENABLE"
+                class="media-settings-section"
+                aria-labelledby="media-settings-lyrics"
+              >
                 <div class="mb-5">
                   <h3 id="media-settings-lyrics" class="text-subtitle-1 font-weight-medium d-flex align-center mb-1">
                     <VIcon icon="mdi-text-box-multiple-outline" size="20" class="me-2" aria-hidden="true" />
@@ -3047,7 +3095,12 @@ function onPosterProxyChange(value: unknown) {
                             />
                           </VCol>
                         </VRow>
-                        <VRow v-for="section in scrapingConfig" :key="section.section">
+                        <VRow
+                          v-for="section in scrapingConfig.filter(
+                            section => SystemSettings.Advanced.MUSIC_ENABLE || section.section !== 'music',
+                          )"
+                          :key="section.section"
+                        >
                           <VCol cols="12">
                             <VListSubheader class="text-lg">
                               {{ t(`setting.system.${section.section}`) }}
@@ -3706,6 +3759,10 @@ function onPosterProxyChange(value: unknown) {
 </template>
 
 <style scoped>
+.music-feature-setting {
+  margin-block-end: 1.75rem;
+}
+
 .media-settings-section + .media-settings-section {
   margin-block-start: 1.75rem;
   padding-block-start: 1.5rem;

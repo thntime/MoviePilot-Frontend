@@ -18,6 +18,7 @@ const AccountSettingSearch = defineAsyncComponent(() => import('@/views/setting/
 const AccountSettingSubscribe = defineAsyncComponent(() => import('@/views/setting/AccountSettingSubscribe.vue'))
 const AccountSettingNotification = defineAsyncComponent(() => import('@/views/setting/AccountSettingNotification.vue'))
 const AccountSettingNetdisk = defineAsyncComponent(() => import('@/views/setting/AccountSettingNetdisk.vue'))
+const AccountSettingMessaging = defineAsyncComponent(() => import('@/views/setting/AccountSettingMessaging.vue'))
 
 const visitedTabs = ref(new Set<string>())
 
@@ -30,6 +31,7 @@ const settingTabComponents = [
   { value: 'subscribe', component: AccountSettingSubscribe },
   { value: 'notification', component: AccountSettingNotification },
   { value: 'netdisk', component: AccountSettingNetdisk },
+  { value: 'messaging', component: AccountSettingMessaging },
 ]
 const settingTabValues = new Set(settingTabComponents.map(item => item.value))
 
@@ -45,6 +47,7 @@ function markTabVisited(tab: string) {
 /** 从路由查询参数提取一个存在于当前设置页的标签值。 */
 function validRouteTab(value: unknown): string | null {
   const tab = Array.isArray(value) ? value[0] : value
+  if (tab === 'notification' || tab === 'interaction') return 'messaging'
   return typeof tab === 'string' && settingTabValues.has(tab) ? tab : null
 }
 
