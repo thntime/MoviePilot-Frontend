@@ -132,6 +132,9 @@ jobs:
             exit 1
           fi
 
+          git tag -f "$TAG_NAME" "$TARGET_SHA"
+          git push --force origin "refs/tags/${TAG_NAME}"
+
           notes_file=$(mktemp)
           trap 'rm -f "$release_response" "$release_error" "$notes_file"' EXIT
           printf '%s\n' "$RELEASE_BODY" > "$notes_file"
