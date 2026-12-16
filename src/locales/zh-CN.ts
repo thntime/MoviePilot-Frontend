@@ -1550,6 +1550,10 @@
       groupOpenId: '群组 OpenID',
       groupOpenIdHint: '默认群组 openid（群聊），与用户 OpenID 二选一',
       groupOpenIdPlaceholder: '群组 openid',
+      groupContext: 'QQ 群聊上下文',
+      groupContextHint: "需要 QQ 群开启全量消息权限。普通消息暂存于内存，同群 {'@'} 机器人时供智能体参考。",
+      taskResultToGroup: '群定时任务结果回原群',
+      taskResultToGroupHint: '开启后，在群里创建的 Agent 定时任务会把结果发回原群，群成员均可看到。',
       admins: '管理员白名单',
       adminsHint: '可使用管理菜单及命令的用户ID列表，多个ID使用,分隔',
       adminsPlaceholder: '用户ID列表，多个ID使用,分隔',
@@ -1596,6 +1600,8 @@
     historyUnconfirmedConflict: '记录有冲突，本地内容已保留',
     historyReadAgain: '重新读取',
     historyServerOnly: '放弃未确认内容，查看服务器记录',
+    historyBusyRunning: '推理进行中，完成后可操作',
+    historyReadFailed: '历史记录读取失败，请稍后重试',
 
     pet: {
       title: '助手形象',

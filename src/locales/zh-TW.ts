@@ -1550,6 +1550,10 @@
       groupOpenId: '群組 OpenID',
       groupOpenIdHint: '默認群組 openid（群聊），與用戶 OpenID 二選一',
       groupOpenIdPlaceholder: '群組 openid',
+      groupContext: 'QQ 群組聊天上下文',
+      groupContextHint: "需要 QQ 群組開啟全量訊息權限。一般訊息暫存於記憶體，同群組 {'@'} 機器人時供智慧助理參考。",
+      taskResultToGroup: '群組排程結果回原群',
+      taskResultToGroupHint: '開啟後，在群組建立的 Agent 排程會把結果傳回原群，群組成員均可查看。',
       admins: '管理員白名單',
       adminsHint: '可使用管理菜單及命令的用戶ID列表，多個ID使用,分隔',
       adminsPlaceholder: '用戶ID列表，多個ID使用,分隔',
@@ -1596,6 +1600,8 @@
     historyUnconfirmedConflict: '記錄有衝突，本機內容已保留',
     historyReadAgain: '重新讀取',
     historyServerOnly: '放棄未確認內容，查看伺服器記錄',
+    historyBusyRunning: '推理進行中，完成後可操作',
+    historyReadFailed: '歷史記錄讀取失敗，請稍後重試',
 
     pet: {
       title: '助手形象',

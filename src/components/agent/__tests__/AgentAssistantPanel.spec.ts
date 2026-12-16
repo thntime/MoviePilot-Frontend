@@ -1664,6 +1664,96 @@ describe('AgentAssistantPanel stream recovery', () => {
     wrapper.unmount()
   })
 
+  it.each([false, true])(
+    'polls a running history item when reopened from the list (local input=%s)',
+    async hasLocalInput => {
+      const sessionId = 'web-agent:running-history'
+      const epoch = '33333333-3333-4333-8333-333333333333'
+      const clientTurnId = '11111111-1111-4111-8111-111111111111'
+      const serverTurnId = '22222222-2222-4222-8222-222222222222'
+      const now = Date.now()
+      const input = { id: 'running-input', role: 'user', content: '历史后台任务', createdAt: now, status: 'done' }
+      const output = {
+        id: 'running-output',
+        role: 'assistant',
+        content: '已恢复最终回复',
+        createdAt: now + 1,
+        status: 'done',
+      }
+      const summary = { session_id: sessionId, title: '历史后台任务', updated_at: new Date(now).toISOString() }
+      const historyReads: string[][] = []
+      localStorage.setItem(
+        'moviepilot-agent-assistant-state:user:42',
+        JSON.stringify({ sessionId: 'separate-empty-session', messages: [] }),
+      )
+      if (hasLocalInput) {
+        localStorage.setItem(
+          'moviepilot-agent-assistant-history:user:42',
+          JSON.stringify([
+            {
+              sessionId,
+              title: summary.title,
+              updatedAt: now,
+              messages: [{ ...input, localTurnId: clientTurnId }],
+              pendingTurns: [{ id: clientTurnId, sessionId, epoch, inputMessageId: input.id }],
+            },
+          ]),
+        )
+      }
+      const fetcher = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(path), 'https://fixture.invalid')
+        if (url.pathname.endsWith('/history-capabilities')) return createAgentResponse({ history_versions: [2] })
+        if (url.pathname.endsWith('/sessions')) return createAgentResponse([summary])
+        if (!url.pathname.endsWith(`/sessions/${encodeURIComponent(sessionId)}`)) return createAgentResponse([])
+        const turnIds = url.searchParams.getAll('client_turn_id')
+        historyReads.push(turnIds)
+        expect(new Headers(init?.headers).get('X-MoviePilot-Agent-History')).toBe('2')
+        const done = historyReads.length > 1
+        const receipts = turnIds.map(client_turn_id => ({
+          client_turn_id,
+          server_turn_id: serverTurnId,
+          display_state: done ? 'committed' : 'accepted',
+          message_ids: done ? [input.id, output.id] : [],
+          commit_revision: done ? '2' : null,
+        }))
+        return new Response(
+          JSON.stringify({
+            success: true,
+            message: '',
+            data: {
+              ...summary,
+              is_processing: !done,
+              messages: done ? [input, output] : [input],
+              history_meta: {
+                version: 2,
+                display_epoch: epoch,
+                display_revision: done ? '2' : '1',
+                turn_receipts: receipts,
+              },
+            },
+          }),
+          { headers: { 'X-MoviePilot-Agent-History': '2' } },
+        )
+      })
+      vi.stubGlobal('fetch', fetcher)
+      const wrapper = mountPanel()
+      await flushPromises()
+
+      await wrapper.get('.agent-assistant-history-item').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.agent-assistant-status').text()).toContain('agentAssistant.thinking')
+      expect(historyReads).toEqual([hasLocalInput ? [clientTurnId] : []])
+
+      await vi.advanceTimersByTimeAsync(1200)
+      await flushPromises()
+      expect(wrapper.get('.agent-assistant-status').text()).toBe('agentAssistant.ready')
+      expect(wrapper.text()).toContain(output.content)
+      expect(historyReads).toEqual(hasLocalInput ? [[clientTurnId], [clientTurnId]] : [[], []])
+      expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+      wrapper.unmount()
+    },
+  )
+
   it('persists an active stream in the background and restores it when the PWA becomes visible', async () => {
     let visibilityState: DocumentVisibilityState = 'visible'
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibilityState)
@@ -3692,6 +3782,78 @@ describe('AgentAssistantPanel agent host bridge', () => {
       wrapper.unmount()
     },
   )
+
+  it('keeps history recovery buttons disabled and shows a visible busy hint while the runner is active', async () => {
+    const now = Date.now()
+    const turnId = '11111111-1111-4111-8111-111111111111'
+    localStorage.setItem(
+      'moviepilot-agent-assistant-state:user:42',
+      JSON.stringify({
+        sessionId: 'web-repro',
+        pendingTurns: [{ id: turnId, sessionId: 'web-repro', anchorId: 'shared' }],
+        messages: [
+          {
+            id: 'local-u',
+            role: 'user',
+            content: '同样文字',
+            status: 'done',
+            createdAt: now - 1000,
+            localTurnId: turnId,
+          },
+          {
+            id: 'local-a',
+            role: 'assistant',
+            content: '尚未确认的回答',
+            status: 'done',
+            createdAt: now - 500,
+            localTurnId: turnId,
+          },
+        ],
+      }),
+    )
+    const stream = createControllableAgentStream()
+    const fetcher = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input, init) => {
+      if (String(input).endsWith('/message/agent/stream') && init?.method === 'POST') return stream.response
+      if (String(input).includes('/sessions/web-repro'))
+        return createAgentResponse({
+          session_id: 'web-repro',
+          is_processing: false,
+          messages: [
+            {
+              id: 'shared',
+              role: 'assistant',
+              content: '',
+              status: 'done',
+              createdAt: now - 2000,
+              attachments: [],
+              choices: [],
+              tools: [],
+              segments: [],
+            },
+          ],
+        })
+      return createAgentResponse({ history_versions: [] })
+    })
+    stubLegacyAgentFetch(fetcher)
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('agentAssistant.historyUnconfirmedLegacy')
+    // 触发一次流并保持进行中，使 runnerActive 为 true
+    await wrapper.get('textarea').setValue('触发长推理')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const readAgain = wrapper
+      .findAll('button')
+      .find(button => button.text().includes('agentAssistant.historyReadAgain'))!
+    const serverOnly = wrapper
+      .findAll('button')
+      .find(button => button.text().includes('agentAssistant.historyServerOnly'))!
+    // 推理进行中时，两个按钮都是 disabled，且提示条给出可见的忙碌说明
+    expect(readAgain.attributes('disabled')).toBeDefined()
+    expect(serverOnly.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('agentAssistant.historyBusyRunning')
+    wrapper.unmount()
+  })
 
   it('uses the actual v2 prepare/send/read consumer and only retires a pending turn after a committed snapshot, ignoring stale revisions atomically', async () => {
     vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
