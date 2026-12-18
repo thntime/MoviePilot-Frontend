@@ -1,4 +1,4 @@
-﻿export default {
+export default {
   channelAuthorization: {
     'delete': 'Delete',
     'batch': 'Bulk actions',
@@ -2638,6 +2638,7 @@
       pt: 'PT',
       cd: 'CD',
       ps: 'PS',
+      musicdock: 'MusicDock',
     },
     authOptions: {
       cookie: 'COOKIE',
@@ -2671,14 +2672,18 @@
     },
     hints: {
       url: 'Format: http://www.example.com/',
-      kind: 'PT sites use Cookie or API authentication; CD sites use CloudSaver account authentication; PS sites use a PanSou service address',
+      kind: 'PT sites use Cookie or API authentication; CD sites use CloudSaver account authentication; PS sites use a PanSou service address; MusicDock sites use MusicDock account authentication',
       name: 'Display name of the site, required for CD sites',
+      nameMusicDock: 'Display name of the site, defaults to the domain when empty',
       authType: 'Choose how the site credentials are submitted',
       username: 'Login username of the CD site',
       password: 'Login password of the CD site, leave empty to keep the current one when editing',
+      musicDockUsername: 'MusicDock admin username',
+      musicDockPassword: 'MusicDock admin password, leave empty to keep the current one when editing',
       authRefreshInterval: 'Token refresh interval of the CD site, 300 minutes by default',
       timeoutCd: 'CD site request timeout in seconds, 90 by default',
       timeoutPs: 'PS site request timeout in seconds, 30 by default',
+      timeoutMusicDock: 'MusicDock site request timeout in seconds, 90 by default',
       priority: 'Lower priority value means higher priority',
       status: 'Enable/Disable site',
       rss: 'Subscription link used when subscription mode is `Site RSS`, manual input if not auto-retrieved',
@@ -2727,6 +2732,7 @@
       importErrors: 'Import encountered {count} errors',
       cdFieldsRequired: 'Please fill in the site name, username and password',
       psAuthFieldsRequired: 'PS sites using account authentication require a username and password',
+      musicDockFieldsRequired: 'Please fill in the MusicDock username and password',
     },
     errors: {
       loadDownloader: 'Failed to load downloader settings',

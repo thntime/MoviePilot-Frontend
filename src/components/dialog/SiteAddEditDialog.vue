@@ -57,19 +57,24 @@ const isCdSite = computed(() => siteForm.value.kind === 'cd')
 // 是否为 PS 站点（PanSou 网盘搜索）
 const isPsSite = computed(() => siteForm.value.kind === 'ps')
 
+// MusicDock 音乐站点使用账号密码认证，不使用 PT 下载器
+const isMusicdockSite = computed(() => siteForm.value.kind === 'musicdock')
+
 // 网盘站点（CD / PS）不使用 PT 专属字段
-const isNetdiskSite = computed(() => isCdSite.value || isPsSite.value)
+const isNetdiskSite = computed(() => isCdSite.value || isPsSite.value || isMusicdockSite.value)
 
 // 站点类型选项
 const kindItems = computed(() => [
   { title: t('site.kindOptions.pt'), value: 'pt' },
   { title: t('site.kindOptions.cd'), value: 'cd' },
   { title: t('site.kindOptions.ps'), value: 'ps' },
+  { title: t('site.kindOptions.musicdock'), value: 'musicdock' },
 ])
 
 // 超时提示：CD 站点默认 90 秒，PS 站点默认 30 秒
 const timeoutHint = computed(() => {
   if (isCdSite.value) return t('site.hints.timeoutCd')
+  if (isMusicdockSite.value) return t('site.hints.timeoutMusicDock')
   if (isPsSite.value) return t('site.hints.timeoutPs')
   return t('site.hints.timeout')
 })
@@ -120,11 +125,11 @@ async function fetchSiteInfo() {
     siteForm.value = await api.get(`site/${props.siteid}`)
     siteForm.value.proxy = siteForm.value.proxy === 1
     siteForm.value.render = siteForm.value.render === 1
-    // 保留 PS 类型，避免编辑时被压成 PT
-    siteForm.value.kind = ['cd', 'ps'].includes(siteForm.value.kind ?? '') ? siteForm.value.kind : 'pt'
+    // 保留 CD / PS / MusicDock 类型，避免编辑时被压成 PT
+    siteForm.value.kind = ['cd', 'ps', 'musicdock'].includes(siteForm.value.kind ?? '') ? siteForm.value.kind : 'pt'
     // 兼容旧数据：无认证方式时按已有凭据推断
     const hasApiCredential = !!(siteForm.value.apikey || siteForm.value.token)
-    if (siteForm.value.kind === 'cd') {
+    if (siteForm.value.kind === 'cd' || siteForm.value.kind === 'musicdock') {
       authType.value = 'auth'
     } else if (siteForm.value.kind === 'ps') {
       authType.value = siteForm.value.auth_type === 'auth' ? 'auth' : 'api'
@@ -147,15 +152,15 @@ async function fetchSiteInfo() {
 }
 
 // 切换站点类型时重置不兼容字段，避免提交残留值
-function handleKindChange(value: 'pt' | 'cd' | 'ps') {
+function handleKindChange(value: 'pt' | 'cd' | 'ps' | 'musicdock') {
   siteForm.value.kind = value
-  if (value === 'cd' || value === 'ps') {
-    // CD 只走账号认证；PS 可用账号密码或 Bearer token，切换类型时保留已选方式
-    authType.value = value === 'cd' ? 'auth' : authType.value === 'auth' ? 'auth' : 'api'
+  if (value === 'cd' || value === 'ps' || value === 'musicdock') {
+    // CD / MusicDock 只走账号认证；PS 可用账号密码或 Bearer token，切换类型时保留已选方式
+    authType.value = value === 'ps' ? (authType.value === 'auth' ? 'auth' : 'api') : 'auth'
     siteForm.value.rss = ''
     siteForm.value.cookie = ''
     siteForm.value.ua = ''
-    if (value === 'cd') {
+    if (value === 'cd' || value === 'musicdock') {
       siteForm.value.token = ''
       siteForm.value.apikey = ''
       if (!siteForm.value.auth_refresh_interval) siteForm.value.auth_refresh_interval = 300
@@ -167,7 +172,7 @@ function handleKindChange(value: 'pt' | 'cd' | 'ps') {
     siteForm.value.limit_count = 0
     siteForm.value.limit_seconds = 0
     if (!siteForm.value.timeout || siteForm.value.timeout === 15) {
-      siteForm.value.timeout = value === 'cd' ? 90 : 30
+      siteForm.value.timeout = value === 'ps' ? 30 : 90
     }
   } else {
     if (authType.value === 'auth') authType.value = 'cookie'
@@ -182,12 +187,14 @@ function buildSitePayload(): SiteForm {
   const payload: SiteForm = { ...siteForm.value }
   const isCd = payload.kind === 'cd'
   const isPs = payload.kind === 'ps'
+  const isMusicdock = payload.kind === 'musicdock'
   const psAuth = isPs && authType.value === 'auth'
-  payload.kind = isCd ? 'cd' : isPs ? 'ps' : 'pt'
-  payload.auth_type = isCd || psAuth ? 'auth' : isPs ? 'api' : authType.value === 'api' ? 'api' : 'cookie'
+  const usesAuth = isCd || psAuth || isMusicdock
+  payload.kind = isCd ? 'cd' : isPs ? 'ps' : isMusicdock ? 'musicdock' : 'pt'
+  payload.auth_type = usesAuth ? 'auth' : isPs ? 'api' : authType.value === 'api' ? 'api' : 'cookie'
   payload.auth_refresh_interval = isCd ? Number(payload.auth_refresh_interval) || 300 : 300
-  payload.username = isCd || psAuth ? payload.username?.trim() || null : null
-  if (isCd || isPs) {
+  payload.username = isCd || psAuth || isMusicdock ? payload.username?.trim() || null : null
+  if (isCd || isPs || isMusicdock) {
     // 网盘站点不使用 PT 专属字段；PS 按认证方式保留 token 或账号密码
     payload.rss = ''
     payload.cookie = ''
@@ -197,7 +204,7 @@ function buildSitePayload(): SiteForm {
     payload.limit_interval = 0
     payload.limit_count = 0
     payload.limit_seconds = 0
-    if (isCd || psAuth) {
+    if (usesAuth) {
       payload.token = ''
       payload.apikey = ''
     } else {
@@ -205,7 +212,7 @@ function buildSitePayload(): SiteForm {
       payload.username = null
     }
   }
-  if ((!isCd && !psAuth) || !payload.password) delete payload.password
+  if (!usesAuth || !payload.password) delete payload.password
   return payload
 }
 
@@ -218,6 +225,10 @@ async function addSite() {
   }
   if (isPsSite.value && authType.value === 'auth' && (!siteForm.value.username?.trim() || !siteForm.value.password?.trim())) {
     $toast.warning(t('site.messages.psAuthFieldsRequired'))
+    return
+  }
+  if (isMusicdockSite.value && (!siteForm.value.username?.trim() || !siteForm.value.password?.trim())) {
+    $toast.warning(t('site.messages.musicDockFieldsRequired'))
     return
   }
   startNProgress()
@@ -241,6 +252,10 @@ async function updateSiteInfo() {
   }
   if (isPsSite.value && authType.value === 'auth' && !siteForm.value.username?.trim()) {
     $toast.warning(t('site.messages.psAuthFieldsRequired'))
+    return
+  }
+  if (isMusicdockSite.value && !siteForm.value.username?.trim()) {
+    $toast.warning(t('site.messages.musicDockFieldsRequired'))
     return
   }
   startNProgress()
@@ -311,7 +326,7 @@ onMounted(async () => {
                 v-model="siteForm.name"
                 :label="t('site.fields.name')"
                 :rules="[requiredValidator]"
-                :hint="t('site.hints.name')"
+                :hint="isMusicdockSite ? t('site.hints.nameMusicDock') : t('site.hints.name')"
                 persistent-hint
                 prepend-inner-icon="mdi-tag-outline"
               />
@@ -366,7 +381,7 @@ onMounted(async () => {
                 class="num"
                 :label="t('site.fields.timeout')"
                 :hint="timeoutHint"
-                :placeholder="isCdSite ? '90' : isPsSite ? '30' : undefined"
+                :placeholder="isCdSite || isMusicdockSite ? '90' : isPsSite ? '30' : undefined"
                 persistent-hint
                 prepend-inner-icon="mdi-timer"
               />
@@ -390,7 +405,7 @@ onMounted(async () => {
                 {{ t('site.authOptions.cookie') }}
               </div>
             </VTab>
-            <VTab value="api" :disabled="isCdSite" selected-class="v-tab--selected">
+            <VTab value="api" :disabled="isCdSite || isMusicdockSite" selected-class="v-tab--selected">
               <div>
                 <VIcon size="20" start icon="mdi-api" />
                 {{ t('site.authOptions.api') }}
@@ -455,7 +470,7 @@ onMounted(async () => {
                     v-model="siteForm.username"
                     :label="t('site.fields.username')"
                     :rules="[requiredValidator]"
-                    :hint="t('site.hints.username')"
+                    :hint="isMusicdockSite ? t('site.hints.musicDockUsername') : t('site.hints.username')"
                     persistent-hint
                     prepend-inner-icon="mdi-account"
                   />
@@ -466,13 +481,13 @@ onMounted(async () => {
                     type="password"
                     autocomplete="new-password"
                     :label="t('site.fields.password')"
-                    :hint="t('site.hints.password')"
+                    :hint="isMusicdockSite ? t('site.hints.musicDockPassword') : t('site.hints.password')"
                     persistent-hint
                     prepend-inner-icon="mdi-lock"
                   />
                 </VCol>
               </VRow>
-              <VRow>
+              <VRow v-if="!isMusicdockSite">
                 <VCol cols="12" md="6">
                   <VTextField
                     v-model="siteForm.auth_refresh_interval"

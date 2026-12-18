@@ -307,6 +307,21 @@ describe('SiteCardListView', () => {
     expect(screen.queryByTestId('site-draggable')).not.toBeInTheDocument()
   })
 
+  it('filters MusicDock sites by kind', async () => {
+    await renderList({
+      sites: [
+        createSite({ id: 206, name: '音乐站点', kind: 'musicdock' }),
+        createSite({ id: 207, name: '普通站点', kind: 'pt' }),
+      ],
+    })
+    expect(await screen.findByText('音乐站点')).toBeInTheDocument()
+
+    await selectFilter('MusicDock')
+
+    expect(screen.getByTestId('site-card-206')).toBeInTheDocument()
+    expect(screen.queryByTestId('site-card-207')).not.toBeInTheDocument()
+  })
+
   it('reorders only the complete list and posts exact priorities', async () => {
     const saved = vi.fn()
     const first = createSite({ id: 301, name: '第一站' })

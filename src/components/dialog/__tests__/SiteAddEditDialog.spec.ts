@@ -235,6 +235,79 @@ describe('SiteAddEditDialog', () => {
     expect(mocks.toastWarning).toHaveBeenCalledWith('PS 站点使用账号认证时必须填写用户名和密码')
   })
 
+  it('creates a MusicDock site with account authentication and a 90 second timeout', async () => {
+    const saved = vi.fn()
+    server.use(addSiteHandler({ success: true }, 200, saved))
+    const user = userEvent.setup()
+    const { events } = await renderDialog('add')
+
+    await user.type(screen.getByLabelText('站点地址'), 'http://musicdock.example:3400/')
+    await user.click(screen.getByLabelText('站点类型'))
+    await user.click(await screen.findByRole('option', { name: 'MusicDock' }))
+    await fireEvent.update(screen.getByLabelText('用户名'), 'admin')
+    await fireEvent.update(screen.getByLabelText('密码'), 'secret')
+    await user.click(screen.getByRole('button', { name: '新增站点' }))
+
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+    expect(saved.mock.calls[0][0]).toMatchObject({
+      apikey: '',
+      auth_type: 'auth',
+      cookie: '',
+      downloader: '',
+      kind: 'musicdock',
+      password: 'secret',
+      token: '',
+      url: 'http://musicdock.example:3400/',
+      username: 'admin',
+    })
+    expect(Number(saved.mock.calls[0][0].timeout)).toBe(90)
+    expect(events.save).toHaveBeenCalledOnce()
+  })
+
+  it('blocks a MusicDock site without a password', async () => {
+    const saved = vi.fn()
+    server.use(addSiteHandler({ success: true }, 200, saved))
+    const user = userEvent.setup()
+    await renderDialog('add')
+
+    await user.type(screen.getByLabelText('站点地址'), 'http://musicdock.example:3400/')
+    await user.click(screen.getByLabelText('站点类型'))
+    await user.click(await screen.findByRole('option', { name: 'MusicDock' }))
+    await fireEvent.update(screen.getByLabelText('用户名'), 'admin')
+    await user.click(screen.getByRole('button', { name: '新增站点' }))
+
+    expect(saved).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledWith('请填写 MusicDock 用户名和密码')
+  })
+
+  it('keeps MusicDock kind when editing and does not resubmit an empty password', async () => {
+    const saved = vi.fn()
+    const site = createSite({
+      kind: 'musicdock',
+      auth_type: 'auth',
+      username: 'admin',
+      name: 'MusicDock',
+      url: 'http://musicdock.example:3400/',
+      domain: 'musicdock.example',
+    })
+    server.use(siteDetailsHandler(site.id, site), updateSiteHandler({ success: true }, 200, saved))
+    const user = userEvent.setup()
+    const { events } = await renderDialog('edit', site.id)
+
+    expect(await screen.findByDisplayValue('admin')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+    const payload = saved.mock.calls[0][0]
+    expect(payload).toMatchObject({
+      auth_type: 'auth',
+      kind: 'musicdock',
+      username: 'admin',
+    })
+    expect(payload.password).toBeUndefined()
+    expect(events.save).toHaveBeenCalledOnce()
+  })
+
   it('emits close from the dialog close button', async () => {
     const { events } = await renderDialog('add')
 

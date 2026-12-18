@@ -66,13 +66,17 @@ const isCdSite = computed(() => cardProps.site?.kind === 'cd')
 // PS 站点（PanSou 网盘搜索）与 CD 站点一样没有 PT 的用户数据能力。
 const isPsSite = computed(() => cardProps.site?.kind === 'ps')
 
+// MusicDock 音乐站点也没有 PT 的用户数据与种子下载器能力。
+const isMusicdockSite = computed(() => cardProps.site?.kind === 'musicdock')
+
 // 网盘站点统一隐藏 PT 专属入口。
-const isNetdiskSite = computed(() => isCdSite.value || isPsSite.value)
+const isNetdiskSite = computed(() => isCdSite.value || isPsSite.value || isMusicdockSite.value)
 
 // 站点类型徽标文案。
 const kindLabel = computed(() => {
   if (isCdSite.value) return t('site.kindOptions.cd')
   if (isPsSite.value) return t('site.kindOptions.ps')
+  if (isMusicdockSite.value) return t('site.kindOptions.musicdock')
   return t('site.kindOptions.pt')
 })
 

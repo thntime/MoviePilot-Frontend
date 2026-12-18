@@ -1,4 +1,4 @@
-﻿export default {
+export default {
   channelAuthorization: {
     'delete': '刪除',
     'batch': '批次操作',
@@ -2587,6 +2587,7 @@
       pt: 'PT',
       cd: 'CD',
       ps: 'PS',
+      musicdock: 'MusicDock',
     },
     authOptions: {
       cookie: 'COOKIE',
@@ -2620,14 +2621,18 @@
     },
     hints: {
       url: '格式：http://www.example.com/',
-      kind: 'PT 站點使用 Cookie 或 API 認證，CD 站點使用 CloudSaver 賬號認證，PS 站點使用 PanSou 服務地址',
+      kind: 'PT 站點使用 Cookie 或 API 認證，CD 站點使用 CloudSaver 賬號認證，PS 站點使用 PanSou 服務地址，MusicDock 站點使用 MusicDock 賬號認證',
       name: '站點顯示名稱，CD 站點必填',
+      nameMusicDock: '站點顯示名稱，留空時使用域名',
       authType: '選擇站點憑據的提交方式',
       username: 'CD 站點的登錄用戶名',
       password: 'CD 站點的登錄密碼，編輯時留空表示不修改',
+      musicDockUsername: 'MusicDock 管理用戶名',
+      musicDockPassword: 'MusicDock 管理密碼，編輯時留空表示不修改',
       authRefreshInterval: 'CD 站點 Token 的刷新間隔，默認 300 分鐘',
       timeoutCd: 'CD 站點請求超時時間（秒），默認 90',
       timeoutPs: 'PS 站點請求超時時間（秒），默認 30',
+      timeoutMusicDock: 'MusicDock 站點請求超時時間（秒），默認 90',
       priority: '優先級越小越優先',
       status: '站點啟用/停用',
       rss: '訂閱模式為`站點RSS`時使用的訂閱鏈接，如未自動獲取需手動補充',
@@ -2676,6 +2681,7 @@
       importErrors: '導入過程中出現 {count} 個錯誤',
       cdFieldsRequired: '請填寫站點名稱、用戶名和密碼',
       psAuthFieldsRequired: 'PS 站點使用帳號認證時必須填寫用戶名和密碼',
+      musicDockFieldsRequired: '請填寫 MusicDock 用戶名和密碼',
     },
     errors: {
       loadDownloader: '加載下載器設置失敗',

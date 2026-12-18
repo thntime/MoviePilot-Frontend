@@ -300,4 +300,12 @@ describe('SiteCard interactions', () => {
     await waitFor(() => expect(container.querySelector<HTMLImageElement>('img')?.src).toContain('/site.webp'))
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
+
+  it('renders the MusicDock badge and hides PT user data entry', async () => {
+    const { container } = await renderCard({ kind: 'musicdock' })
+
+    expect(screen.getByText('MusicDock')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看用户数据' })).not.toBeInTheDocument()
+    expect(container.querySelector('.site-card-actions')).toBeInTheDocument()
+  })
 })
