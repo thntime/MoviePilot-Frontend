@@ -310,7 +310,7 @@ async function previewShareEpisodes() {
       url: enclosure,
       password: props.torrent?.share_password || '',
       platform: props.torrent?.netdisk_platform,
-      season: props.media?.season,
+      season: props.media?.season ?? undefined,
       episodes: episodeSelection.value.trim() || undefined,
     })
     const suggestion = result.suggested_episode_selection.trim()

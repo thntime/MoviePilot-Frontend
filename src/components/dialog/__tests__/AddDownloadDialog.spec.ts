@@ -764,6 +764,43 @@ describe('AddDownloadDialog submissions', () => {
     expect(episodeInput).toHaveValue('2')
   })
 
+  it('omits a null season when requesting netdisk episode suggestions', async () => {
+    const previewRequest = vi.fn()
+    server.use(
+      http.post(new URL('netdisk/share/preview', API_BASE_URL).href, async ({ request }) => {
+        previewRequest(await request.json())
+        return apiJson({
+          files: [],
+          selected_file_ids: ['episode-1', 'episode-2', 'episode-3'],
+          suggested_episode_selection: '1-3',
+        })
+      }),
+    )
+    const user = userEvent.setup()
+    await renderDialog({
+      aiAgentEnabled: true,
+      media: createMedia({ season: null }),
+      torrent: createTorrent({
+        download_type: 'netdisk',
+        enclosure: 'https://pan.example/share/example',
+        netdisk_platform: 'quark',
+        share_password: '1234',
+      }),
+    })
+    const episodeInput = screen.getByLabelText('指定集数')
+
+    await user.type(episodeInput, '1')
+    await user.click(screen.getByTestId('netdisk-ai-preview'))
+
+    await waitFor(() => expect(episodeInput).toHaveValue('1-3'))
+    expect(previewRequest).toHaveBeenCalledWith({
+      url: 'https://pan.example/share/example',
+      password: '1234',
+      platform: 'quark',
+      episodes: '1',
+    })
+  })
+
   it('audits a netdisk share and fills only the missing episodes', async () => {
     const submitted = vi.fn()
     const auditRequest = vi.fn()
