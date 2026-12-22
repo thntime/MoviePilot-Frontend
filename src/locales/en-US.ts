@@ -648,6 +648,7 @@ export default {
       usePrimaryColor: 'Use {color} primary color',
       chooseCustomColor: 'Choose custom primary color',
       enableGlassEffects: 'Enable glass effects',
+      enableHolidayEffects: 'Holiday Easter eggs',
 
       radius: 'Corners',
       radiusNone: 'Square',
@@ -3980,6 +3981,10 @@ export default {
       scrapOriginalImageHint: 'Scrap original language image from TheMovieDb, otherwise scrap metadata language image',
       fanartEnable: 'Fanart Image Data Source',
       fanartEnableHint: 'Use image data from fanart.tv',
+      fanartImageDomain: 'Fanart Image Proxy Address',
+      fanartImageDomainPlaceholder: 'https://proxy.example/ or https://proxy.example/?url=',
+      fanartImageDomainHint:
+        'Leave blank to use the original image address; trailing / replaces the host, ? uses a query parameter, otherwise the URL is appended as a path',
       fanartLang: 'Fanart Language',
       fanartLangHint: 'Set language preference for Fanart images, ordered by priority when multiple selected',
       recognizePluginFirst: 'Prioritize Plugin Recognition',
