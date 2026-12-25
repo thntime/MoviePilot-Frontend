@@ -2282,6 +2282,12 @@ export default {
     bulkHint: '批量控制当前下载器任务',
     bulkSuccess: '成功 {count} 个',
     bulkPartial: '成功 {success} 个，失败 {failed} 个',
+    rateLimitApply: '应用',
+    rateLimitSaved: '全局限速已更新',
+    rateLimitSaveFailed: '全局限速保存失败，请重试',
+    rateLimitInvalid: '请输入不小于 0 的限速值',
+    rateLimitLoadFailed: '全局限速读取失败',
+    rateLimitScheduledHint: '当前时段限速生效中：{limit} MB/s（这里保存的是时段外基础限速）',
     remainingTime: '剩余 {time}',
     settings: {
       title: '高级设置',

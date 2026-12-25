@@ -3,7 +3,9 @@ import DownloadingListView from '@/views/reorganize/DownloadingListView.vue'
 import { fireEvent, screen, waitFor } from '@testing-library/vue'
 import { renderWithProviders } from '@tests/support/render'
 import { downloadActionHandler, downloadingListHandler } from '@tests/support/msw/handlers/download'
+import { apiFailureJson, apiJson } from '@tests/support/msw/response'
 import { server } from '@tests/support/msw/server'
+import { http } from 'msw'
 import { defineComponent, ref, type PropType, type Ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -508,5 +510,132 @@ describe('DownloadingListView bulk actions', () => {
 
     await waitFor(() => expect(actions).toHaveLength(1))
     expect(actions[0]).toBe('stop:own:qb-main')
+  })
+})
+
+describe('DownloadingListView netdisk rate limit', () => {
+  const rateLimitUrl = new URL('download/netdisk/rate-limit', 'http://localhost/api/v1/').href
+
+  function rateLimitData(
+    overrides: Partial<{ rate_limit_kb: number; effective_limit_kb: number; scheduled: boolean }> = {},
+  ) {
+    return {
+      rate_limit_kb: 10240,
+      effective_limit_kb: 5120,
+      scheduled: true,
+      ...overrides,
+    }
+  }
+
+  it('shows the server base value and active schedule hint only for a superuser on the netdisk tab', async () => {
+    const requested = vi.fn()
+    server.use(
+      http.get(rateLimitUrl, () => {
+        requested()
+        return apiJson(rateLimitData())
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局限速')
+    expect(input).toHaveValue(10)
+    expect(screen.getByTestId('netdisk-rate-limit-scheduled')).toHaveTextContent('5 MB/s')
+    expect(requested).toHaveBeenCalledOnce()
+  })
+
+  it('does not load or render the rate limit control for qbittorrent or a normal user', async () => {
+    const requested = vi.fn()
+    server.use(
+      http.get(rateLimitUrl, () => {
+        requested()
+        return apiJson(rateLimitData())
+      }),
+    )
+
+    const admin = await renderList({ name: 'qb-main', type: 'qbittorrent' }, { superUser: true })
+    await screen.findByTestId('pause-all')
+    expect(screen.queryByTestId('netdisk-rate-limit')).not.toBeInTheDocument()
+    admin.unmount()
+
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: false })
+    await screen.findByTestId('pause-all')
+    expect(screen.queryByTestId('netdisk-rate-limit')).not.toBeInTheDocument()
+    expect(requested).not.toHaveBeenCalled()
+  })
+
+  it('saves MB/s as integer KB/s, ignores double clicks, and applies the server response', async () => {
+    let calls = 0
+    const bodies: unknown[] = []
+    let releasePut = () => {}
+    const putGate = new Promise<void>(resolve => {
+      releasePut = resolve
+    })
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, async ({ request }) => {
+        calls += 1
+        bodies.push(await request.json())
+        await putGate
+        return apiJson(rateLimitData({ rate_limit_kb: 3072, effective_limit_kb: 3072, scheduled: false }))
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局限速')
+    await fireEvent.update(input, '2.5')
+    const button = screen.getByTestId('netdisk-rate-limit-save')
+    await fireEvent.click(button)
+    await waitFor(() => expect(calls).toBe(1))
+    expect(bodies).toEqual([{ rate_limit_kb: 2560 }])
+    expect(button).toBeDisabled()
+    expect(input).toHaveValue(2.5)
+
+    await fireEvent.click(button)
+    releasePut()
+
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局限速已更新'))
+    expect(calls).toBe(1)
+    expect(input).toHaveValue(3)
+  })
+
+  it('keeps the input on save failure and reports an error without success feedback', async () => {
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, () => apiFailureJson('nope', null, { status: 500 })),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局限速')
+    await fireEvent.update(input, '7.5')
+    await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
+
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('全局限速保存失败，请重试'))
+    expect(toastMocks.success).not.toHaveBeenCalled()
+    expect(input).toHaveValue(7.5)
+    expect(input).toBeEnabled()
+  })
+
+  it('rejects an invalid value without a request and allows saving zero as unlimited', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, async ({ request }) => {
+        bodies.push(await request.json())
+        return apiJson(rateLimitData({ rate_limit_kb: 0, effective_limit_kb: 0, scheduled: false }))
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局限速')
+    await fireEvent.update(input, '-1')
+    await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('请输入不小于 0 的限速值'))
+    expect(bodies).toEqual([])
+
+    await fireEvent.update(input, '0')
+    await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局限速已更新'))
+    expect(bodies).toEqual([{ rate_limit_kb: 0 }])
+    expect(input).toHaveValue(0)
   })
 })

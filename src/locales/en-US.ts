@@ -2331,11 +2331,19 @@ export default {
     bulkHint: 'Bulk controls for the current downloader',
     bulkSuccess: 'Succeeded: {count}',
     bulkPartial: 'Succeeded: {success}, failed: {failed}',
+    rateLimitApply: 'Apply',
+    rateLimitSaved: 'Global speed limit updated',
+    rateLimitSaveFailed: 'Failed to save the global speed limit. Please try again.',
+    rateLimitInvalid: 'Enter a speed limit of 0 or greater.',
+    rateLimitLoadFailed: 'Failed to load the global speed limit.',
+    rateLimitScheduledHint:
+      'Scheduled limit active: {limit} MB/s (this field saves the base limit outside scheduled windows).',
     remainingTime: '{time} left',
     settings: {
       title: 'Advanced Settings',
       speedAndSeeding: 'Speed and Seeding',
-      speedLimitUnsupported: 'This downloader has no per-task speed limit. For netdisk tasks, set the global limit in Settings -> Downloaders -> Netdisk.',
+      speedLimitUnsupported:
+        'This downloader has no per-task speed limit. For netdisk tasks, set the global limit in Settings -> Downloaders -> Netdisk.',
       locationAndCategory: 'Location and Category',
       tagsAndTrackers: 'Tags and Trackers',
       downloadLimit: 'Download Limit',
@@ -6854,7 +6862,8 @@ export default {
     netdiskRateLimit: 'Global Speed Limit',
     netdiskRateLimitHint: 'In MB/s for the whole downloader, 0 means unlimited',
     netdiskSchedule: 'Scheduled speed limit',
-    netdiskScheduleHint: 'While a window matches, its limit wins; otherwise the global limit above applies. Windows may cross midnight, e.g. 22:00-02:00.',
+    netdiskScheduleHint:
+      'While a window matches, its limit wins; otherwise the global limit above applies. Windows may cross midnight, e.g. 22:00-02:00.',
     netdiskScheduleStart: 'Start',
     netdiskScheduleEnd: 'End',
     netdiskScheduleLimit: 'Limit MB/s',
@@ -6880,7 +6889,8 @@ export default {
     description: 'Manage sign-in accounts for each cloud drive platform. Credentials are never shown after saving.',
     platformSwitch: {
       title: 'Enabled Platforms',
-      description: 'Only enabled platforms are listed. Turning one off removes it from this list; saved accounts are kept.',
+      description:
+        'Only enabled platforms are listed. Turning one off removes it from this list; saved accounts are kept.',
       saveSuccess: 'Platform switches saved',
       saveFailed: 'Failed to save platform switches. Previous state restored.',
     },

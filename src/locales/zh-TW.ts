@@ -2319,6 +2319,12 @@ export default {
     bulkHint: '批次控制目前下載器任務',
     bulkSuccess: '成功 {count} 個',
     bulkPartial: '成功 {success} 個，失敗 {failed} 個',
+    rateLimitApply: '套用',
+    rateLimitSaved: '全域限速已更新',
+    rateLimitSaveFailed: '全域限速儲存失敗，請重試',
+    rateLimitInvalid: '請輸入不小於 0 的限速值',
+    rateLimitLoadFailed: '全域限速讀取失敗',
+    rateLimitScheduledHint: '目前時段限速生效中：{limit} MB/s（這裡儲存的是時段外基礎限速）',
     remainingTime: '剩餘 {time}',
   },
   resource: {
