@@ -2277,6 +2277,11 @@ export default {
     stateCompleted: '已完成',
     retry: '重试',
     resume: '继续',
+    pauseAll: '全部暂停',
+    resumeAll: '全部继续',
+    bulkHint: '批量控制当前下载器任务',
+    bulkSuccess: '成功 {count} 个',
+    bulkPartial: '成功 {success} 个，失败 {failed} 个',
     remainingTime: '剩余 {time}',
     settings: {
       title: '高级设置',

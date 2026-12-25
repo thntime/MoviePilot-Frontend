@@ -2,10 +2,19 @@ import type { DownloadingInfo } from '@/api/types'
 import DownloadingListView from '@/views/reorganize/DownloadingListView.vue'
 import { fireEvent, screen, waitFor } from '@testing-library/vue'
 import { renderWithProviders } from '@tests/support/render'
-import { downloadingListHandler } from '@tests/support/msw/handlers/download'
+import { downloadActionHandler, downloadingListHandler } from '@tests/support/msw/handlers/download'
 import { server } from '@tests/support/msw/server'
 import { defineComponent, ref, type PropType, type Ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+}))
+
+vi.mock('vue-toastification', () => ({
+  useToast: () => toastMocks,
+}))
 
 const refreshMocks = vi.hoisted(() => ({
   registrations: [] as Array<{
@@ -175,6 +184,8 @@ async function runRegisteredRefreshes() {
 
 beforeEach(() => {
   refreshMocks.registrations.length = 0
+  toastMocks.success.mockReset()
+  toastMocks.error.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -350,5 +361,152 @@ describe('DownloadingListView refresh ownership', () => {
         kind: 'conditional',
       }),
     ])
+  })
+})
+
+describe('DownloadingListView bulk actions', () => {
+  function recordActions(actions: string[], operation: 'start' | 'stop', hash: string, success = true) {
+    return downloadActionHandler(operation, hash, { success }, 200, url => {
+      actions.push(`${operation}:${hash}:${url.searchParams.get('name')}`)
+    })
+  }
+
+  it('pauses only downloading tasks and never starts paused tasks', async () => {
+    const actions: string[] = []
+    await renderList(
+      { name: 'qb-main' },
+      {
+        superUser: true,
+        response: [
+          downloading('down-a', 'Down A'),
+          downloading('paused-a', 'Paused A', { state: 'paused' }),
+          downloading('down-b', 'Down B'),
+          downloading('done-a', 'Done A', { state: 'completed' }),
+        ],
+      },
+    )
+    server.use(
+      recordActions(actions, 'stop', 'down-a'),
+      recordActions(actions, 'stop', 'down-b'),
+      recordActions(actions, 'start', 'paused-a'),
+      recordActions(actions, 'start', 'down-a'),
+    )
+
+    const button = await screen.findByTestId('pause-all')
+    expect(button).toBeEnabled()
+    await fireEvent.click(button)
+
+    await waitFor(() => expect(actions).toHaveLength(2))
+    expect(actions.sort()).toEqual(['stop:down-a:qb-main', 'stop:down-b:qb-main'])
+    expect(toastMocks.success).toHaveBeenCalledWith('成功 2 个')
+  })
+
+  it('resumes only paused tasks and skips downloading, error and completed tasks', async () => {
+    const actions: string[] = []
+    await renderList(
+      { name: 'netdisk-main' },
+      {
+        superUser: true,
+        response: [
+          downloading('down-a', 'Down A'),
+          downloading('paused-a', 'Paused A', { state: 'paused' }),
+          downloading('paused-b', 'Paused B', { state: 'paused' }),
+          downloading('error-a', 'Error A', { state: 'error' }),
+          downloading('done-a', 'Done A', { state: 'completed' }),
+        ],
+      },
+    )
+    server.use(
+      recordActions(actions, 'start', 'paused-a'),
+      recordActions(actions, 'start', 'paused-b'),
+      recordActions(actions, 'stop', 'down-a'),
+      recordActions(actions, 'start', 'error-a'),
+    )
+
+    await fireEvent.click(await screen.findByTestId('resume-all'))
+
+    await waitFor(() => expect(actions).toHaveLength(2))
+    expect(actions.sort()).toEqual(['start:paused-a:netdisk-main', 'start:paused-b:netdisk-main'])
+    expect(toastMocks.success).toHaveBeenCalledWith('成功 2 个')
+  })
+
+  it('disables both buttons when no matching task is visible', async () => {
+    await renderList(
+      { name: 'qb-main' },
+      {
+        superUser: true,
+        response: [
+          downloading('done-a', 'Done A', { state: 'completed' }),
+          downloading('error-a', 'Error A', { state: 'error' }),
+        ],
+      },
+    )
+
+    expect(await screen.findByTestId('pause-all')).toBeDisabled()
+    expect(screen.getByTestId('resume-all')).toBeDisabled()
+  })
+
+  it('reports partial failure and keeps the failed task visible', async () => {
+    await renderList(
+      { name: 'qb-main' },
+      {
+        superUser: true,
+        response: [downloading('ok', 'Will pause'), downloading('bad', 'Cannot pause')],
+      },
+    )
+    server.use(
+      downloadActionHandler('stop', 'ok'),
+      downloadActionHandler('stop', 'bad', { success: false, message: '下载器拒绝' }),
+    )
+
+    await fireEvent.click(await screen.findByTestId('pause-all'))
+
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('成功 1 个，失败 1 个'))
+    expect(toastMocks.success).not.toHaveBeenCalled()
+    expect(screen.getByText(/Cannot pause\|qb-main\|qbittorrent/)).toBeInTheDocument()
+  })
+
+  it('sends only one round when clicked repeatedly while the request is in flight', async () => {
+    const calls = vi.fn()
+    await renderList(
+      { name: 'qb-main' },
+      {
+        superUser: true,
+        response: [downloading('down-a', 'Down A'), downloading('down-b', 'Down B')],
+      },
+    )
+    server.use(
+      downloadActionHandler('stop', 'down-a', { success: true }, 200, async () => {
+        calls()
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }),
+      downloadActionHandler('stop', 'down-b'),
+    )
+
+    const button = await screen.findByTestId('pause-all')
+    await fireEvent.click(button)
+    await fireEvent.click(button)
+
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('成功 2 个'))
+    expect(calls).toHaveBeenCalledOnce()
+  })
+
+  it('only acts on tasks visible to the current user', async () => {
+    const actions: string[] = []
+    await renderList(
+      { name: 'qb-main' },
+      {
+        response: [
+          downloading('own', 'Own', { userid: 'tester', username: 'tester' }),
+          downloading('other', 'Other', { userid: 'other', username: 'other' }),
+        ],
+      },
+    )
+    server.use(recordActions(actions, 'stop', 'own'), recordActions(actions, 'stop', 'other'))
+
+    await fireEvent.click(await screen.findByTestId('pause-all'))
+
+    await waitFor(() => expect(actions).toHaveLength(1))
+    expect(actions[0]).toBe('stop:own:qb-main')
   })
 })

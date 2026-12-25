@@ -8,10 +8,12 @@ import { useUserStore } from '@/stores'
 import { useI18n } from 'vue-i18n'
 import { useBackground } from '@/composables/useBackground'
 import { useKeepAliveRefresh } from '@/composables/useKeepAliveRefresh'
+import { useToast } from 'vue-toastification'
 
 // 国际化
 const { t } = useI18n()
 const { useConditionalDataRefresh } = useBackground()
+const $toast = useToast()
 
 // 定义输入参数
 const props = defineProps<{
@@ -48,6 +50,44 @@ const filteredDataList = computed(() => {
   else return dataList.value.filter(data => data.userid === userName || data.username === userName)
 })
 
+// 批量操作只处理当前页签里当前用户看得见、且状态匹配的任务。
+const downloadingTasks = computed(() =>
+  filteredDataList.value.filter(data => data.hash && data.state === 'downloading'),
+)
+const pausedTasks = computed(() => filteredDataList.value.filter(data => data.hash && data.state === 'paused'))
+const bulkAction = ref<'start' | 'stop' | null>(null)
+
+/** 逐个暂停或继续当前列表中的任务，并按接口真实返回统计成败。 */
+async function runBulkAction(operation: 'start' | 'stop') {
+  if (bulkAction.value) return
+  const tasks = operation === 'stop' ? downloadingTasks.value : pausedTasks.value
+  if (tasks.length === 0) return
+
+  bulkAction.value = operation
+  let success = 0
+  let failed = 0
+  try {
+    for (const task of tasks) {
+      try {
+        // 普通 API 客户端已在 success=false 时 reject，能走到这里就是单任务成功。
+        await api.get<null>(`download/${operation}/${task.hash}`, {
+          params: { name: props.name },
+          feedback: 'silent',
+        })
+        success += 1
+      } catch (error) {
+        console.error(error)
+        failed += 1
+      }
+    }
+    if (failed > 0) $toast.error(t('downloading.bulkPartial', { success, failed }))
+    else $toast.success(t('downloading.bulkSuccess', { count: success }))
+  } finally {
+    await fetchData()
+    bulkAction.value = null
+  }
+}
+
 // 每个下载器独立持有刷新身份，非活动标签不占用轮询资源。
 useConditionalDataRefresh(
   `downloading-list-${props.name}`,
@@ -66,6 +106,37 @@ useKeepAliveRefresh(fetchData, {
 
 <template>
   <LoadingBanner v-if="!isRefreshed" class="mt-12" />
+  <div v-else class="downloading-toolbar">
+    <span class="text-caption text-medium-emphasis">
+      {{ t('downloading.bulkHint') }}
+    </span>
+    <div class="d-flex ga-2">
+      <VBtn
+        data-testid="pause-all"
+        size="small"
+        color="info"
+        variant="tonal"
+        prepend-icon="mdi-pause"
+        :disabled="downloadingTasks.length === 0 || bulkAction !== null"
+        :loading="bulkAction === 'stop'"
+        @click="runBulkAction('stop')"
+      >
+        {{ t('downloading.pauseAll') }}
+      </VBtn>
+      <VBtn
+        data-testid="resume-all"
+        size="small"
+        color="primary"
+        variant="tonal"
+        prepend-icon="mdi-play"
+        :disabled="pausedTasks.length === 0 || bulkAction !== null"
+        :loading="bulkAction === 'start'"
+        @click="runBulkAction('start')"
+      >
+        {{ t('downloading.resumeAll') }}
+      </VBtn>
+    </div>
+  </div>
   <ProgressiveCardGrid
     v-if="filteredDataList.length > 0"
     :items="filteredDataList"
@@ -84,3 +155,21 @@ useKeepAliveRefresh(fetchData, {
     :error-description="t('downloading.noTaskDescription')"
   />
 </template>
+
+<style lang="scss" scoped>
+.downloading-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 12px;
+  padding-inline: 2px;
+}
+
+@media (max-width: 600px) {
+  .downloading-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+</style>

@@ -2314,6 +2314,11 @@ export default {
     stateCompleted: '已完成',
     retry: '重試',
     resume: '繼續',
+    pauseAll: '全部暫停',
+    resumeAll: '全部繼續',
+    bulkHint: '批次控制目前下載器任務',
+    bulkSuccess: '成功 {count} 個',
+    bulkPartial: '成功 {success} 個，失敗 {failed} 個',
     remainingTime: '剩餘 {time}',
   },
   resource: {

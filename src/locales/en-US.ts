@@ -2326,6 +2326,11 @@ export default {
     stateCompleted: 'Completed',
     retry: 'Retry',
     resume: 'Resume',
+    pauseAll: 'Pause All',
+    resumeAll: 'Resume All',
+    bulkHint: 'Bulk controls for the current downloader',
+    bulkSuccess: 'Succeeded: {count}',
+    bulkPartial: 'Succeeded: {success}, failed: {failed}',
     remainingTime: '{time} left',
     settings: {
       title: 'Advanced Settings',
