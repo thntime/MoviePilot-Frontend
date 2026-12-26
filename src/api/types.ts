@@ -1245,6 +1245,10 @@ export interface DownloadingInfo {
   state?: string
   // 最近一次失败原因
   error?: string
+  // 网盘自动补缺已重试轮数
+  retry_count?: number
+  // 网盘下一轮自动补缺的到期时间（Unix 秒）
+  next_retry_at?: number
   // 网盘平台标识
   netdisk_platform?: string
   // 网盘分享码

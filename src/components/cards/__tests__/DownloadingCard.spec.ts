@@ -242,6 +242,30 @@ describe('DownloadingCard display and pause state', () => {
     expect(actionButtons(container).toggleButton).toHaveAccessibleName('继续')
   })
 
+  it('renders retry_wait as waiting for automatic gap fill instead of paused', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    const nextRetryAt = new Date(2026, 11, 26, 11, 23, 57).getTime() / 1000
+    const { container } = await renderCard(
+      downloading({ state: 'retry_wait', retry_count: 1, next_retry_at: nextRetryAt, progress: 12.61 }),
+    )
+    const time = new Date(nextRetryAt * 1000).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+
+    expect(container.querySelector('.downloading-card__progress')).toHaveTextContent(
+      `等待自动补缺 ${time}（第 2/3 轮）`,
+    )
+    expect(container.querySelector('.downloading-card__progress')).not.toHaveTextContent('已暂停')
+    expect(screen.getByRole('progressbar', { name: `等待自动补缺 ${time}（第 2/3 轮）` })).toBeInTheDocument()
+    expect(actionButtons(container).toggleButton).toHaveAccessibleName('立即重试')
+    expect(readNativeCardMenu(container.querySelector('.downloading-card')!)!.items[0]).toMatchObject({
+      title: '立即重试',
+    })
+  })
+
   it('never reports an unfinished task as complete and hides remaining time while paused', async () => {
     const { container, rerender } = await renderCard(downloading({ progress: 99.6 }))
 

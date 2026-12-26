@@ -2326,6 +2326,8 @@ export default {
     noTaskDescription: 'Downloading tasks will be displayed here.',
     confirmDelete: 'Delete task "{name}" and its associated download files from the downloader?',
     stateDownloading: 'Downloading',
+    retryWaitDetail: 'Waiting for automatic gap fill at {time} (round {count}/3)',
+    retryNow: 'Retry now',
     statePaused: 'Paused',
     stateError: 'Download failed',
     stateCompleted: 'Completed',

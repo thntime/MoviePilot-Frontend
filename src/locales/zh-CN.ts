@@ -2277,6 +2277,8 @@ export default {
     noTaskDescription: '正在下载的任务将会显示在这里。',
     confirmDelete: '确认从下载器删除任务“{name}”及对应下载文件吗？',
     stateDownloading: '下载中',
+    retryWaitDetail: '等待自动补缺 {time}（第 {count}/3 轮）',
+    retryNow: '立即重试',
     statePaused: '已暂停',
     stateError: '下载失败',
     stateCompleted: '已完成',

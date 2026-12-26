@@ -24,7 +24,7 @@ const emit = defineEmits<{
   updated: []
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const createConfirm = useConfirm()
 const globalSettingsStore = useGlobalSettingsStore()
 
@@ -149,11 +149,33 @@ const taskState = computed(() =>
 )
 const isFailed = computed(() => !isDownloading.value && taskState.value === 'error')
 const isCompleted = computed(() => !isDownloading.value && ['completed', 'transferred'].includes(taskState.value))
+const isRetryWait = computed(() => !isDownloading.value && taskState.value === 'retry_wait')
+/** 下一轮自动补缺的本地时间；缺失时仍保留可读的占位。 */
+const retryAtText = computed(() => {
+  const timestamp = Number(props.info?.next_retry_at)
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '--:--:--'
+  return new Date(timestamp * 1000).toLocaleTimeString(locale.value, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+})
+const retryRoundText = computed(() =>
+  Math.min(Math.max(Math.floor(Number(props.info?.retry_count ?? 0)) + 1, 1), 3),
+)
 const stateColor = computed(() =>
-  isDownloading.value ? 'info' : isFailed.value ? 'error' : isCompleted.value ? 'success' : 'warning',
+  isDownloading.value || isRetryWait.value
+    ? 'info'
+    : isFailed.value
+      ? 'error'
+      : isCompleted.value
+        ? 'success'
+        : 'warning',
 )
 const stateIcon = computed(() => {
   if (isDownloading.value) return 'mdi-download'
+  if (isRetryWait.value) return 'mdi-timer-sand'
   if (isFailed.value) return 'mdi-alert-circle-outline'
   if (isCompleted.value) return 'mdi-check-circle-outline'
   return 'mdi-pause'
@@ -171,12 +193,19 @@ const remainingTimeText = computed(() => {
 })
 const stateText = computed(() => {
   if (isDownloading.value) return t('downloading.stateDownloading')
+  if (isRetryWait.value) {
+    return t('downloading.retryWaitDetail', {
+      time: retryAtText.value,
+      count: retryRoundText.value,
+    })
+  }
   if (isFailed.value) return t('downloading.stateError')
   if (isCompleted.value) return t('downloading.stateCompleted')
   return t('downloading.statePaused')
 })
 const toggleActionText = computed(() => {
   if (isDownloading.value) return t('common.pause')
+  if (isRetryWait.value) return t('downloading.retryNow')
   if (isFailed.value) return t('downloading.retry')
   return t('downloading.resume')
 })
