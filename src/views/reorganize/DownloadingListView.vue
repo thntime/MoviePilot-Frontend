@@ -3,6 +3,8 @@ import api from '@/api'
 import type { DownloadingInfo } from '@/api/types'
 import NoDataFound from '@/components/states/NoDataFound.vue'
 import DownloadingCard from '@/components/cards/DownloadingCard.vue'
+import DownloadControlDeck from '@/components/download/DownloadControlDeck.vue'
+import DownloadRateLimitControl from '@/components/download/DownloadRateLimitControl.vue'
 import ProgressiveCardGrid from '@/components/misc/ProgressiveCardGrid.vue'
 import { useUserStore } from '@/stores'
 import { useI18n } from 'vue-i18n'
@@ -57,81 +59,7 @@ const downloadingTasks = computed(() =>
 const pausedTasks = computed(() => filteredDataList.value.filter(data => data.hash && data.state === 'paused'))
 const bulkAction = ref<'start' | 'stop' | null>(null)
 
-interface NetdiskRateLimitData {
-  rate_limit_kb: number
-  effective_limit_kb: number
-  scheduled: boolean
-}
-
 const canManageNetdiskRateLimit = computed(() => props.type === 'netdisk' && userStore.superUser)
-const rateLimitState = ref<NetdiskRateLimitData | null>(null)
-const rateLimitInput = ref('')
-const rateLimitLoading = ref(false)
-const rateLimitSaving = ref(false)
-
-/** 把 KB/s 配置换算成输入框展示的 MB/s，最多保留三位小数。 */
-function formatRateLimitMb(kilobytes: number) {
-  return String(Number((kilobytes / 1024).toFixed(3)))
-}
-
-const effectiveRateLimitMb = computed(() => formatRateLimitMb(rateLimitState.value?.effective_limit_kb ?? 0))
-
-/** 只在收到服务端响应后更新输入与生效提示，避免把用户输入误当成已保存值。 */
-function applyRateLimitState(state: NetdiskRateLimitData) {
-  rateLimitState.value = state
-  rateLimitInput.value = formatRateLimitMb(state.rate_limit_kb)
-}
-
-/** 读取与设置页同一份网盘下载器 rate_limit，以及当前时段的生效值。 */
-async function loadNetdiskRateLimit() {
-  if (!canManageNetdiskRateLimit.value || rateLimitLoading.value) return
-  rateLimitLoading.value = true
-  try {
-    const state = await api.get<NetdiskRateLimitData>('download/netdisk/rate-limit', { feedback: 'silent' })
-    applyRateLimitState(state)
-  } catch (error) {
-    console.error(error)
-    $toast.error(t('downloading.rateLimitLoadFailed'))
-  } finally {
-    rateLimitLoading.value = false
-  }
-}
-
-/** 保存全局限速；请求在途时禁用按钮并丢弃重复点击。 */
-async function saveNetdiskRateLimit() {
-  if (!canManageNetdiskRateLimit.value || rateLimitSaving.value) return
-  const raw = String(rateLimitInput.value ?? '').trim()
-  const megabytes = Number(raw)
-  if (!raw || !Number.isFinite(megabytes) || megabytes < 0) {
-    $toast.error(t('downloading.rateLimitInvalid'))
-    return
-  }
-
-  rateLimitSaving.value = true
-  try {
-    const state = await api.put<NetdiskRateLimitData>(
-      'download/netdisk/rate-limit',
-      { rate_limit_kb: Math.round(megabytes * 1024) },
-      { feedback: 'silent' },
-    )
-    applyRateLimitState(state)
-    $toast.success(t('downloading.rateLimitSaved'))
-  } catch (error) {
-    console.error(error)
-    $toast.error(t('downloading.rateLimitSaveFailed'))
-  } finally {
-    rateLimitSaving.value = false
-  }
-}
-
-// 只有当前活动页签才读取；切回页签时重新获取服务端值，不把旧响应当保存成功。
-watch(
-  [canManageNetdiskRateLimit, () => props.active],
-  ([allowed, active]) => {
-    if (allowed && active !== false) void loadNetdiskRateLimit()
-  },
-  { immediate: true },
-)
 
 /** 逐个暂停或继续当前列表中的任务，并按接口真实返回统计成败。 */
 async function runBulkAction(operation: 'start' | 'stop') {
@@ -181,152 +109,93 @@ useKeepAliveRefresh(fetchData, {
 </script>
 
 <template>
-  <LoadingBanner v-if="!isRefreshed" class="mt-12" />
-  <div v-else class="downloading-toolbar">
-    <span class="text-caption text-medium-emphasis">
-      {{ t('downloading.bulkHint') }}
-    </span>
-    <div class="downloading-toolbar__actions">
-      <div
-        v-if="canManageNetdiskRateLimit && rateLimitState"
-        class="netdisk-rate-limit"
-        data-testid="netdisk-rate-limit"
-      >
-        <div class="netdisk-rate-limit__row">
-          <VTextField
-            v-model="rateLimitInput"
-            class="netdisk-rate-limit__input"
-            type="number"
-            min="0"
-            step="0.1"
-            density="compact"
+  <div class="downloading-workspace">
+    <LoadingBanner v-if="!isRefreshed" class="mt-12" />
+    <template v-else>
+      <DownloadControlDeck :active-count="downloadingTasks.length" :paused-count="pausedTasks.length">
+        <template v-if="canManageNetdiskRateLimit" #rate-limit>
+          <DownloadRateLimitControl :active="props.active !== false" />
+        </template>
+        <template #actions>
+          <VBtnGroup
+            class="downloading-bulk-actions"
+            role="group"
+            :aria-label="t('downloading.bulkActions')"
             variant="outlined"
-            hide-details
-            :label="t('downloader.netdiskRateLimit')"
-            :aria-label="t('downloader.netdiskRateLimit')"
-            :disabled="rateLimitSaving || rateLimitLoading"
-          />
-          <VBtn
-            data-testid="netdisk-rate-limit-save"
-            size="small"
-            color="primary"
-            variant="tonal"
-            :loading="rateLimitSaving"
-            :disabled="rateLimitSaving || rateLimitLoading"
-            @click="saveNetdiskRateLimit"
+            divided
           >
-            {{ t('downloading.rateLimitApply') }}
-          </VBtn>
-        </div>
-        <span class="text-caption text-medium-emphasis">{{ t('downloader.netdiskRateLimitHint') }}</span>
-        <span
-          v-if="rateLimitState.scheduled"
-          data-testid="netdisk-rate-limit-scheduled"
-          class="text-caption text-warning"
-        >
-          {{ t('downloading.rateLimitScheduledHint', { limit: effectiveRateLimitMb }) }}
-        </span>
-      </div>
-      <div class="d-flex ga-2">
-        <VBtn
-          data-testid="pause-all"
-          size="small"
-          color="info"
-          variant="tonal"
-          prepend-icon="mdi-pause"
-          :disabled="downloadingTasks.length === 0 || bulkAction !== null"
-          :loading="bulkAction === 'stop'"
-          @click="runBulkAction('stop')"
-        >
-          {{ t('downloading.pauseAll') }}
-        </VBtn>
-        <VBtn
-          data-testid="resume-all"
-          size="small"
-          color="primary"
-          variant="tonal"
-          prepend-icon="mdi-play"
-          :disabled="pausedTasks.length === 0 || bulkAction !== null"
-          :loading="bulkAction === 'start'"
-          @click="runBulkAction('start')"
-        >
-          {{ t('downloading.resumeAll') }}
-        </VBtn>
-      </div>
-    </div>
-  </div>
-  <ProgressiveCardGrid
-    v-if="filteredDataList.length > 0"
-    :items="filteredDataList"
-    :get-item-key="item => item.hash || item.name"
-    :min-item-width="320"
-    :estimated-item-height="152"
-  >
-    <template #default="{ item }">
-      <DownloadingCard :info="item" :downloader-name="props.name" :downloader-type="props.type" @updated="fetchData" />
+            <VBtn
+              data-testid="pause-all"
+              height="40"
+              color="info"
+              variant="outlined"
+              prepend-icon="mdi-pause"
+              :disabled="downloadingTasks.length === 0 || bulkAction !== null"
+              :loading="bulkAction === 'stop'"
+              @click="runBulkAction('stop')"
+            >
+              {{ t('downloading.pauseAll') }}
+            </VBtn>
+            <VBtn
+              data-testid="resume-all"
+              height="40"
+              color="primary"
+              variant="outlined"
+              prepend-icon="mdi-play"
+              :disabled="pausedTasks.length === 0 || bulkAction !== null"
+              :loading="bulkAction === 'start'"
+              @click="runBulkAction('start')"
+            >
+              {{ t('downloading.resumeAll') }}
+            </VBtn>
+          </VBtnGroup>
+        </template>
+      </DownloadControlDeck>
+      <ProgressiveCardGrid
+        v-if="filteredDataList.length > 0"
+        :items="filteredDataList"
+        :get-item-key="item => item.hash || item.name"
+        :min-item-width="360"
+        :estimated-item-height="168"
+      >
+        <template #default="{ item }">
+          <DownloadingCard
+            :info="item"
+            :downloader-name="props.name"
+            :downloader-type="props.type"
+            @updated="fetchData"
+          />
+        </template>
+      </ProgressiveCardGrid>
+      <NoDataFound
+        v-if="filteredDataList.length === 0"
+        error-code="404"
+        :error-title="t('downloading.noTask')"
+        :error-description="t('downloading.noTaskDescription')"
+      />
     </template>
-  </ProgressiveCardGrid>
-  <NoDataFound
-    v-if="filteredDataList.length === 0 && isRefreshed"
-    error-code="404"
-    :error-title="t('downloading.noTask')"
-    :error-description="t('downloading.noTaskDescription')"
-  />
+  </div>
 </template>
 
 <style lang="scss" scoped>
-.downloading-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-block-end: 12px;
-  padding-inline: 2px;
-}
-
-.downloading-toolbar__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.netdisk-rate-limit {
+.downloading-workspace {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 230px;
+  container-type: inline-size;
 }
 
-.netdisk-rate-limit__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.downloading-bulk-actions {
+  flex: 0 0 auto;
 }
 
-.netdisk-rate-limit__input {
-  flex: 1 1 130px;
-  min-width: 120px;
-  max-width: 180px;
-}
-
-@media (max-width: 600px) {
-  .downloading-toolbar {
-    align-items: stretch;
-    flex-direction: column;
+@media (max-width: 700px) {
+  .downloading-bulk-actions {
+    inline-size: 100%;
   }
 
-  .downloading-toolbar__actions {
-    justify-content: flex-start;
-  }
-
-  .netdisk-rate-limit {
-    width: 100%;
-  }
-
-  .netdisk-rate-limit__input {
-    max-width: none;
+  .downloading-bulk-actions .v-btn {
+    flex: 1 1 0;
+    min-inline-size: 0;
   }
 }
 </style>

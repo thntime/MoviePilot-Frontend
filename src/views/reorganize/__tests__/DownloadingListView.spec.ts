@@ -1,6 +1,6 @@
 import type { DownloadingInfo } from '@/api/types'
 import DownloadingListView from '@/views/reorganize/DownloadingListView.vue'
-import { fireEvent, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, screen, waitFor, within } from '@testing-library/vue'
 import { renderWithProviders } from '@tests/support/render'
 import { downloadActionHandler, downloadingListHandler } from '@tests/support/msw/handlers/download'
 import { apiFailureJson, apiJson } from '@tests/support/msw/response'
@@ -513,6 +513,29 @@ describe('DownloadingListView bulk actions', () => {
   })
 })
 
+describe('DownloadingListView control deck', () => {
+  it('assembles the task overview and bulk actions into one control surface', async () => {
+    await renderList(
+      { name: 'qb-main', type: 'qbittorrent' },
+      {
+        superUser: true,
+        response: [
+          downloading('active', 'Active'),
+          downloading('paused', 'Paused', { state: 'paused' }),
+          downloading('done', 'Done', { state: 'completed' }),
+        ],
+      },
+    )
+
+    const deck = await screen.findByTestId('downloading-control-deck')
+    expect(within(deck).getByTestId('downloading-summary')).toHaveTextContent(/1\s*下载中/)
+    expect(within(deck).getByTestId('downloading-summary')).toHaveTextContent(/1\s*已暂停/)
+    expect(within(deck).getByTestId('pause-all')).toBeInTheDocument()
+    expect(within(deck).getByTestId('resume-all')).toBeInTheDocument()
+    expect(deck).not.toHaveClass('download-deck--with-rate')
+  })
+})
+
 describe('DownloadingListView netdisk rate limit', () => {
   const rateLimitUrl = new URL('download/netdisk/rate-limit', 'http://localhost/api/v1/').href
 
@@ -537,9 +560,14 @@ describe('DownloadingListView netdisk rate limit', () => {
     )
     await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
 
-    const input = await screen.findByLabelText('全局限速')
+    const input = await screen.findByLabelText('全局下载限速')
     expect(input).toHaveValue(10)
+    expect(input).toHaveAttribute('placeholder', '例如 10')
+    expect(screen.getByText('0 = 不限速')).toBeInTheDocument()
+    expect(screen.getByText('MB/s')).toBeInTheDocument()
     expect(screen.getByTestId('netdisk-rate-limit-scheduled')).toHaveTextContent('5 MB/s')
+    expect(screen.getByTestId('downloading-control-deck')).toHaveClass('download-deck--with-rate')
+    expect(screen.getByTestId('downloading-control-deck')).toContainElement(screen.getByTestId('netdisk-rate-limit'))
     expect(requested).toHaveBeenCalledOnce()
   })
 
@@ -581,19 +609,22 @@ describe('DownloadingListView netdisk rate limit', () => {
     )
     await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
 
-    const input = await screen.findByLabelText('全局限速')
+    const input = await screen.findByLabelText('全局下载限速')
     await fireEvent.update(input, '2.5')
     const button = screen.getByTestId('netdisk-rate-limit-save')
     await fireEvent.click(button)
     await waitFor(() => expect(calls).toBe(1))
     expect(bodies).toEqual([{ rate_limit_kb: 2560 }])
     expect(button).toBeDisabled()
+    expect(button).toHaveTextContent('应用中')
+    expect(screen.getByTestId('rate-limit-preset-10')).toBeDisabled()
     expect(input).toHaveValue(2.5)
 
     await fireEvent.click(button)
     releasePut()
 
-    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局限速已更新'))
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局下载限速已更新'))
+    expect(button).toHaveTextContent('已应用')
     expect(calls).toBe(1)
     expect(input).toHaveValue(3)
   })
@@ -605,14 +636,17 @@ describe('DownloadingListView netdisk rate limit', () => {
     )
     await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
 
-    const input = await screen.findByLabelText('全局限速')
+    const input = await screen.findByLabelText('全局下载限速')
     await fireEvent.update(input, '7.5')
-    await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
+    const button = screen.getByTestId('netdisk-rate-limit-save')
+    await fireEvent.click(button)
 
-    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('全局限速保存失败，请重试'))
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('全局下载限速保存失败，请重试'))
     expect(toastMocks.success).not.toHaveBeenCalled()
     expect(input).toHaveValue(7.5)
     expect(input).toBeEnabled()
+    expect(button).toHaveTextContent('应用')
+    expect(button).not.toHaveTextContent('已应用')
   })
 
   it('rejects an invalid value without a request and allows saving zero as unlimited', async () => {
@@ -626,7 +660,7 @@ describe('DownloadingListView netdisk rate limit', () => {
     )
     await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
 
-    const input = await screen.findByLabelText('全局限速')
+    const input = await screen.findByLabelText('全局下载限速')
     await fireEvent.update(input, '-1')
     await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
     await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('请输入不小于 0 的限速值'))
@@ -634,8 +668,94 @@ describe('DownloadingListView netdisk rate limit', () => {
 
     await fireEvent.update(input, '0')
     await fireEvent.click(screen.getByTestId('netdisk-rate-limit-save'))
-    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局限速已更新'))
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局下载限速已更新'))
     expect(bodies).toEqual([{ rate_limit_kb: 0 }])
     expect(input).toHaveValue(0)
+  })
+
+  it('offers quick presets, selects the value on focus and applies with Enter', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, async ({ request }) => {
+        bodies.push(await request.json())
+        return apiJson(rateLimitData({ rate_limit_kb: 20480, effective_limit_kb: 20480, scheduled: false }))
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = (await screen.findByLabelText('全局下载限速')) as HTMLInputElement
+    expect(input).toHaveAttribute('type', 'number')
+    const select = vi.spyOn(input, 'select')
+    await fireEvent.focus(input)
+    expect(select).toHaveBeenCalledOnce()
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(2)
+    await fireEvent.blur(input)
+    expect(input).toHaveAttribute('type', 'number')
+
+    const preset = screen.getByTestId('rate-limit-preset-20')
+    expect(preset).toHaveTextContent('20 MB/s')
+    expect(preset).toHaveAttribute('aria-label', '将限速设为 20 MB/s')
+    expect(preset).toHaveAttribute('aria-pressed', 'false')
+    await fireEvent.click(preset)
+
+    await waitFor(() => expect(input).toHaveValue('20'))
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(2)
+    expect(preset).toHaveAttribute('aria-pressed', 'true')
+    expect(bodies).toEqual([])
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(bodies).toEqual([{ rate_limit_kb: 20480 }]))
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('全局下载限速已更新'))
+    expect(screen.getByTestId('netdisk-rate-limit-save')).toHaveTextContent('已应用')
+  })
+
+  it('fills zero from the unlimited preset and clears feedback when edited again', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, async ({ request }) => {
+        bodies.push(await request.json())
+        return apiJson(rateLimitData({ rate_limit_kb: 0, effective_limit_kb: 0, scheduled: false }))
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局下载限速')
+    const button = screen.getByTestId('netdisk-rate-limit-save')
+    const unlimited = screen.getByTestId('rate-limit-preset-0')
+    expect(unlimited).toHaveTextContent('不限速')
+    expect(unlimited).toHaveAttribute('aria-label', '设为不限速')
+    await fireEvent.click(unlimited)
+    await waitFor(() => expect(input).toHaveValue('0'))
+    await fireEvent.click(button)
+
+    await waitFor(() => expect(bodies).toEqual([{ rate_limit_kb: 0 }]))
+    await waitFor(() => expect(button).toHaveTextContent('已应用'))
+
+    await fireEvent.update(input, '3.5')
+    expect(button).toHaveTextContent('应用')
+    expect(button).not.toHaveTextContent('已应用')
+  })
+
+  it('returns the apply button to its idle state after the saved feedback window', async () => {
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData({ scheduled: false, effective_limit_kb: 10240 }))),
+      http.put(rateLimitUrl, () =>
+        apiJson(rateLimitData({ rate_limit_kb: 10240, effective_limit_kb: 10240, scheduled: false })),
+      ),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const button = await screen.findByTestId('netdisk-rate-limit-save')
+    await fireEvent.click(button)
+    await waitFor(() => expect(button).toHaveTextContent('已应用'))
+
+    await waitFor(() => expect(button).not.toHaveClass('is-saved'), { timeout: 3000 })
+    expect(button).toHaveTextContent('应用')
   })
 })
