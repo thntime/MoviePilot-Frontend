@@ -5,6 +5,7 @@ import { getSharedData, invalidateSharedData, invalidateSharedDataKey } from '@/
 import { useToast } from 'vue-toastification'
 import { nativeChromeActive } from '@/native/layout'
 import { useNativePageHeader } from '@/native/page'
+import { usePWA } from '@/composables/usePWA'
 import PersonCardSlideView from './PersonCardSlideView.vue'
 import MediaCardSlideView from './MediaCardSlideView.vue'
 import MediaCommentView from './MediaCommentView.vue'
@@ -34,6 +35,7 @@ import { buildUserPermissionContext, hasMediaSubscribePermission, hasPermission 
 import { useGlobalSettingsStore } from '@/stores'
 import { openMediaServerItem, openDoubanApp } from '@/utils/appDeepLink'
 import { openSharedDialog } from '@/composables/useSharedDialog'
+import { isLocalServer } from '@/utils/localLibrary'
 import { getDisplayImageUrl, getTmdbImageUrl } from '@/utils/imageUtils'
 import {
   getMediaSubscribeId,
@@ -74,6 +76,17 @@ const canSubscribe = computed(() =>
 
 // 获取主题信息
 const theme = useTheme()
+const { appMode } = usePWA()
+const showDesktopBackButton = computed(() => !appMode.value && !nativeChromeActive.value)
+
+/** 非 App 模式下返回上一级页面；直接访问时兜底回到探索页。 */
+function handleDetailBack() {
+  if (typeof window !== 'undefined' && window.history.length > 1 && router.options.history.state.back) {
+    router.back()
+    return
+  }
+  void router.push('/discover')
+}
 
 // 媒体详情
 const mediaDetail = ref<MediaInfo>({} as MediaInfo)
@@ -991,14 +1004,18 @@ function requestNativePlayback(itemId: string, title: string, season?: number, e
   return true
 }
 
-// 打开电影或单集；只有普通网页回退到媒体服务器自身的播放页面。
+/** 按入库来源解析电影或单集。本地链接只接受已授权的规范编号，使用站内播放器。 */
 async function playMediaServerItem(itemId: string, title: string, season?: number, episode?: number, server?: string) {
   if (requestNativePlayback(itemId, title, season, episode, server)) return
   try {
     const result = await api.get<{ item_id: string; server_id: string; server_type: string; url: string }>(
       `mediaserver/play/${encodeURIComponent(itemId)}`,
-      { feedback: 'silent' },
+      { feedback: 'silent', params: server ? { server } : undefined },
     )
+    if (result.item_id && isLocalServer(result.server_id, result.server_type)) {
+      await router.push({ path: '/media-library/play', query: { item: result.item_id } })
+      return
+    }
     // 使用深度链接工具，优先跳转到APP，失败后跳转到网页
     await openMediaServerItem({
       link: result.url,
@@ -1172,6 +1189,17 @@ useNativePageHeader({
       <div class="vue-media-back vue-media-back-overlay absolute left-0 top-0 w-full h-96" />
     </template>
     <div class="media-page">
+      <VBtn
+        v-if="showDesktopBackButton"
+        class="media-detail-back-btn"
+        variant="tonal"
+        size="small"
+        rounded="pill"
+        prepend-icon="mdi-arrow-left"
+        @click="handleDetailBack"
+      >
+        {{ t('localLibrary.back') }}
+      </VBtn>
       <div class="media-header">
         <div class="media-poster">
           <VImg
@@ -1890,6 +1918,25 @@ useNativePageHeader({
   margin-inline: -1rem;
   padding-block: calc(4rem + env(safe-area-inset-top)) var(--mp-bottom-clearance);
   padding-inline: 1rem;
+}
+
+.media-detail-back-btn {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: calc(4.5rem + env(safe-area-inset-top));
+  inset-inline-end: 1.25rem;
+  border: 1px solid var(--mp-border);
+  background-color: color-mix(in srgb, var(--mp-surface) 82%, transparent) !important;
+  color: var(--mp-fg) !important;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  font-weight: 600;
+}
+
+.media-detail-glass .media-detail-back-btn {
+  border-color: var(--glass-border);
+  background-color: var(--glass-button-surface) !important;
+  color: rgb(var(--v-theme-on-surface)) !important;
 }
 
 .media-header {

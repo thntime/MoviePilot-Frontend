@@ -3311,6 +3311,8 @@ export interface SubscriptionActivityResource {
   share_code?: string
   /** 后端保留的网盘分享原始地址，缺失分享码时仍可直接打开。 */
   share_url?: string
+  /** 实际排除该资源的优先级规则组内，各档执行时的表达式和失败原因。 */
+  priority_levels?: Pick<RuleTestLevel, 'priority' | 'expression' | 'reason'>[]
 }
 
 /** 单个订阅业务活动及该轮执行时冻结的结构化详情。 */
