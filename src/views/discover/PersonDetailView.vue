@@ -95,6 +95,8 @@ function getPersonImage() {
     return personIcon
   }
   if (!url) return personIcon
+  // 全局设置尚未加载时直接展示回退域名，避免在缓存开关未知时提前套用海报代理。
+  if (!globalSettingsStore.initialized) return url
   return getDisplayImageUrl(url, globalSettings.GLOBAL_IMAGE_CACHE)
 }
 

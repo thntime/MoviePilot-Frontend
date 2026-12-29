@@ -478,7 +478,7 @@ useSilentSettingRefresh(
   }
 
   :deep(.v-card-title) {
-    font-size: 1rem;
+    font-size: var(--mp-text-title);
   }
 
   :deep(.v-card-subtitle) {

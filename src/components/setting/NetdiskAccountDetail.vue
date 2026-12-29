@@ -266,7 +266,7 @@ async function clearRecycleBin() {
   flex-direction: column;
   gap: 10px;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--mp-text-body);
 
   dt {
     color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));

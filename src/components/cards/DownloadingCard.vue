@@ -701,7 +701,7 @@ const nativeCardMenu = computed<NativeCardMenuBinding>(() => ({
   min-inline-size: 0;
   align-items: center;
   color: var(--mp-warning-fg);
-  font-size: 0.72rem;
+  font-size: var(--mp-text-caption);
   font-weight: 600;
   gap: 0.25rem;
   line-height: 1.35;

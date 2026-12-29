@@ -184,7 +184,7 @@ useDataRefresh('dashboard-netdisk-status', loadAccounts, 30 * 60 * 1000, true)
 
 .dashboard-netdisk-name {
   overflow: hidden;
-  font-size: 0.72rem;
+  font-size: var(--mp-text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
