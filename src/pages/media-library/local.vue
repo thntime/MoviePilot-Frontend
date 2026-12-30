@@ -5,6 +5,7 @@ import AppFilterBar from '@/components/filter/AppFilterBar.vue'
 import LocalAudioMiniPlayer, { type MiniAudioTrack } from '@/components/LocalAudioMiniPlayer.vue'
 import LocalLibraryCard, { type LocalLibraryCardItem } from '@/components/cards/LocalLibraryCard.vue'
 import MediaArtworkPlaceholder, { type ArtworkPlaceholderKind } from '@/components/MediaArtworkPlaceholder.vue'
+import ProgressiveCardGrid from '@/components/misc/ProgressiveCardGrid.vue'
 import { useTheme } from 'vuetify'
 import { useDynamicHeaderTab } from '@/composables/useDynamicHeaderTab'
 import { usePosterCardLayout } from '@/composables/usePosterCardLayout'
@@ -16,6 +17,8 @@ import { useUserStore } from '@/stores'
 import {
   defaultLocalSource,
   formatEpisodeCode,
+  formatVideoResolution,
+  formatVideoResolutionTier,
   localScanTitle,
   localSourceChoices,
   hasLocalLibrary,
@@ -173,6 +176,14 @@ const indexEntries = ref<BrowseIndexEntry[]>([])
 const activeIndexLetter = ref('')
 const totalCount = ref<number | null>(null)
 const pageSize = 36
+// 连续滚动每次最多保留六页。更早和更晚的内容用服务端的原始偏移重新读取。
+const maxWindowPages = 6
+const windowPages = ref(0)
+const windowStart = ref(0)
+const windowFull = computed(() => windowPages.value >= maxWindowPages)
+const windowStarts: number[] = []
+const libraryPage = ref<HTMLElement | null>(null)
+const windowIds = new Set<string>()
 
 const parent = ref<Item>()
 const detail = ref<Item>()
@@ -394,10 +405,35 @@ const isAudioDetail = computed(() => detail.value?.item_type === 'Audio')
 const isEpisodeLandscapeHero = computed(
   () => detail.value?.item_type === 'Episode' && Boolean(detail.value.thumb || detail.value.backdrop),
 )
+/** 单集与分季详情页的所属剧集名称，用于避免页面标题只显示「第 xx 集 / 第 x 季」。 */
+const detailSeriesName = computed(() => {
+  const target = currentItem.value
+  if (!target || (target.item_type !== 'Episode' && target.item_type !== 'Season')) return ''
+  return target.series_name?.trim() || ''
+})
+/** 单集详情页的所属季标签（优先使用服务端返回的季名称，其次按季号兜底）。 */
+const detailSeasonLabel = computed(() => {
+  const target = currentItem.value
+  if (!target || target.item_type !== 'Episode') return ''
+  const named = target.season_name?.trim()
+  if (named && named !== detailSeriesName.value) return named
+  if (typeof target.season_number === 'number' && Number.isFinite(target.season_number)) {
+    return target.season_number === 0 ? t('media.specials') : t('media.seasonNumber', { number: target.season_number })
+  }
+  return ''
+})
+/** 顶部导航/原生标题栏展示文案：单集与分季自动补齐剧名，避免滚动后上下文丢失。 */
+const detailHeaderTitle = computed(() => {
+  const target = currentItem.value
+  const title = target?.title?.trim() || ''
+  const series = detailSeriesName.value
+  if (series && title && !title.includes(series)) return `${series} · ${title}`
+  return target?.title
+})
 const hasMiniAudio = computed(() => audioQueue.value.length > 0 && Boolean(audioCurrentId.value))
 
 useNativePageHeader({
-  title: () => (isDetailView.value ? currentItem.value?.title : undefined),
+  title: () => (isDetailView.value ? detailHeaderTitle.value : undefined),
 })
 
 /** 详情页沉浸头部下方的精简属性列表（时长/季集数、类型流派、分级）。 */
@@ -480,6 +516,11 @@ const posterGridStyle = computed(() => ({
   '--ll-card-min': `${posterMinWidth.value}px`,
   '--ll-card-gap': `${posterGap.value}px`,
 }))
+
+/** 通过服务端稳定编号关联虚拟卡片和布局缓存。 */
+function posterKey(item: LocalLibraryCardItem): string {
+  return item.item_id
+}
 
 const showTypeFilter = computed(() => {
   const types = filterOptions.value.item_types ?? []
@@ -573,7 +614,7 @@ function formatVideoStreamDetail(stream?: MediaStream): string {
   if (!stream) return ''
   const parts: string[] = []
   if (stream.width && stream.height) {
-    const tier = stream.height >= 2000 ? '4K' : stream.height >= 1000 ? '1080P' : stream.height >= 700 ? '720P' : ''
+    const tier = formatVideoResolutionTier(stream.width, stream.height)
     parts.push(tier ? `${stream.width} × ${stream.height} (${tier})` : `${stream.width} × ${stream.height}`)
   }
   if (stream.codec) parts.push(stream.codec.toUpperCase())
@@ -845,12 +886,8 @@ function formatSourceSpec(src?: MediaSource): string {
   if (!src) return ''
   const parts: string[] = []
   const video = (src.streams ?? []).find(s => s.type === 'video')
-  if (video?.height) {
-    if (video.height >= 2000) parts.push('4K')
-    else if (video.height >= 1000) parts.push('1080P')
-    else if (video.height >= 700) parts.push('720P')
-    else parts.push(`${video.height}P`)
-  }
+  const resolution = formatVideoResolution(video?.width, video?.height)
+  if (resolution) parts.push(resolution)
   if (video?.codec) parts.push(video.codec.toUpperCase())
   if (video?.video_range && video.video_range.toUpperCase() !== 'SDR') {
     parts.push(video.video_range.toUpperCase())
@@ -902,6 +939,16 @@ function openItem(item: LocalLibraryCardItem) {
   if (selected.value) query.library = selected.value
   query.item = item.item_id
   void router.push({ path: base, query })
+}
+
+/** 跳转到当前单集或分季所属的剧集/分季，避免切换路由瞬间读取空对象。 */
+function openSeriesParent(kind: 'Series' | 'Season') {
+  const target = currentItem.value
+  if (!target) return
+  const itemId = kind === 'Series' ? target.series_id : target.season_id
+  const title = kind === 'Series' ? detailSeriesName.value : detailSeasonLabel.value
+  if (!itemId) return
+  openItem({ item_id: itemId, item_type: kind, title })
 }
 
 /** 将音乐条目转为迷你播放器曲目结构并直接开始播放。 */
@@ -1215,9 +1262,32 @@ function goSiblingPage(page: number) {
   void loadSiblingEpisodes(seasonId, page, undefined, edge)
 }
 
-/** 读取授权目录与当前层级内容；根网格支持自动增量滚动，详情集列表采用 20 条/页翻页。 */
-async function load(append = false, startOffset = 0) {
-  if (append && (busy.value || loadingMore.value || !more.value)) return
+/** 追加新卡片。重复条目只影响展示，服务端分页仍继续使用原始偏移。 */
+function appendPosters(rows: Item[]) {
+  for (const row of rows) {
+    if (windowIds.has(row.item_id)) continue
+    windowIds.add(row.item_id)
+    items.value.push(row)
+  }
+  windowPages.value++
+}
+
+/** 切换整组分页并返回网格开头。保留游标以便返回字母跳转后的起点。 */
+async function moveWindow(forward: boolean) {
+  if (busy.value || loadingMore.value) return
+  if (forward && !more.value) return
+  const previous = shelf.value === 'favorites' ? 1 : pageSize
+  const offset = forward ? next : (windowStarts.pop() ?? Math.max(0, windowStart.value - previous))
+  if (forward) windowStarts.push(windowStart.value)
+  const request = load(false, offset, true)
+  const id = sequence
+  await request
+  if (id === sequence) libraryPage.value?.querySelector('.ll-virtual-grid')?.scrollIntoView?.({ block: 'start' })
+}
+
+/** 读取授权目录与当前层级内容。改变页窗口时复用已请求的目录、筛选项和字母位置。 */
+async function load(append = false, startOffset = 0, move = false) {
+  if (append && (busy.value || loadingMore.value || !more.value || windowFull.value)) return
   const id = ++sequence
   if (append) {
     loadingMore.value = true
@@ -1227,9 +1297,15 @@ async function load(append = false, startOffset = 0) {
     error.value = ''
     next = startOffset
     items.value = []
+    windowIds.clear()
+    windowPages.value = 0
+    windowStart.value = startOffset
+    if (!move) windowStarts.length = 0
     // 新查询使旧筛选项和字母索引失效。滚动追加同一查询的下一页时仍可接收它们。
-    browseSeq++
-    indexEntries.value = []
+    if (!move) {
+      browseSeq++
+      indexEntries.value = []
+    }
     episodesSeq++
     siblingSeq++
     detailChildSeq++
@@ -1258,7 +1334,7 @@ async function load(append = false, startOffset = 0) {
     const server = LOCAL_SERVER
     const itemid = String(route.query.item || '')
 
-    if (!append) {
+    if (!append && !move) {
       loadedFullPath = route.fullPath
       loadedItemId = itemid
       clearTimeout(indexRetry)
@@ -1322,7 +1398,7 @@ async function load(append = false, startOffset = 0) {
         params: { server, count: shelf.value === 'playing' ? 100 : pageSize, page: next + 1 },
       })
       if (sequence !== id) return
-      items.value.push(...(rows ?? []))
+      appendPosters(rows ?? [])
       totalCount.value = items.value.length
       next++
       more.value = shelf.value === 'favorites' && (rows?.length ?? 0) === pageSize
@@ -1350,9 +1426,11 @@ async function load(append = false, startOffset = 0) {
     })
     if (sequence !== id) return
     const loaded = page?.items ?? []
-    items.value.push(...loaded)
+    if (parent.value) items.value.push(...loaded)
+    else appendPosters(loaded)
     totalCount.value = typeof page?.total_count === 'number' ? page.total_count : items.value.length
-    next = page?.next_start_index ?? items.value.length
+    const previous = next
+    next = page?.next_start_index ?? previous + loaded.length
 
     if (isPagedDetailChild) {
       detailChildPage.value = 1
@@ -1361,7 +1439,7 @@ async function load(append = false, startOffset = 0) {
       detailChildHasMore.value = Boolean(page?.has_more)
       more.value = false
     } else {
-      more.value = Boolean(page?.has_more)
+      more.value = Boolean(page?.has_more && next > previous)
     }
 
     // 剧集层级：在分季加载完成后，按 20 条/页加载默认分季的单集列表（对齐 App 三级详情结构）
@@ -1636,6 +1714,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="libraryPage"
     class="local-library-page"
     :class="{
       'local-library-page--detail': isDetailView,
@@ -1930,21 +2009,28 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- App 风格无框圆角海报/专辑网格 -->
-            <div v-else-if="shelf === tab && items.length > 0" class="ll-poster-grid" :style="posterGridStyle">
-              <LocalLibraryCard
-                v-for="row in items"
-                :key="row.item_id"
-                :item="row"
-                variant="poster"
-                :active="row.item_id === audioCurrentId"
-                @open="openItem(row)"
-                @play="
-                  playInMiniAudio(
-                    row,
-                    items.filter(item => item.item_type === 'Audio'),
-                  )
-                "
-              />
+            <div v-else-if="shelf === tab && items.length > 0" class="ll-virtual-grid">
+              <ProgressiveCardGrid
+                :items="items"
+                :min-item-width="posterMinWidth"
+                :gap="posterGap"
+                :get-item-key="posterKey"
+              >
+                <template #default="{ item: row }">
+                  <LocalLibraryCard
+                    :item="row"
+                    variant="poster"
+                    :active="row.item_id === audioCurrentId"
+                    @open="openItem(row)"
+                    @play="
+                      playInMiniAudio(
+                        row,
+                        items.filter(item => item.item_type === 'Audio'),
+                      )
+                    "
+                  />
+                </template>
+              </ProgressiveCardGrid>
             </div>
 
             <!-- 空态 -->
@@ -2064,6 +2150,36 @@ onBeforeUnmount(() => {
                   <VIcon icon="mdi-star" size="13" class="ll-meta-star" />
                   <span>{{ currentItem.rating.toFixed(1) }}</span>
                 </span>
+              </div>
+
+              <div v-if="detailSeriesName" class="ll-media-series">
+                <button
+                  v-if="currentItem.series_id"
+                  type="button"
+                  class="ll-media-series-link"
+                  @click="openSeriesParent('Series')"
+                >
+                  <VIcon icon="mdi-television-classic" size="15" class="ll-media-series-icon" />
+                  <span>{{ detailSeriesName }}</span>
+                </button>
+                <span v-else class="ll-media-series-text">
+                  <VIcon icon="mdi-television-classic" size="15" class="ll-media-series-icon" />
+                  <span>{{ detailSeriesName }}</span>
+                </span>
+                <template v-if="detailSeasonLabel">
+                  <VIcon icon="mdi-chevron-right" size="14" class="ll-media-series-sep" />
+                  <button
+                    v-if="currentItem.season_id"
+                    type="button"
+                    class="ll-media-series-link ll-media-series-link--season"
+                    @click="openSeriesParent('Season')"
+                  >
+                    {{ detailSeasonLabel }}
+                  </button>
+                  <span v-else class="ll-media-series-text ll-media-series-text--season">
+                    {{ detailSeasonLabel }}
+                  </span>
+                </template>
               </div>
 
               <div class="ll-media-title-row">
@@ -2645,12 +2761,25 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 根视图滚动自动加载哨兵（详情页集列表改用 20 条/页翻页，不触发全量平铺加载） -->
-    <div v-if="!route.query.item && more" ref="loadMoreTrigger" class="ll-load-more">
+    <div v-if="!route.query.item && (more || windowStart > 0)" class="ll-load-more">
+      <span v-if="more && !windowFull" ref="loadMoreTrigger" aria-hidden="true" />
+      <VBtn
+        v-if="windowStart > 0 && !busy && !loadingMore"
+        variant="tonal"
+        size="small"
+        rounded="pill"
+        @click="moveWindow(false)"
+      >
+        {{ t('localLibrary.prevPage') }}
+      </VBtn>
       <div v-if="loadingMore" class="ll-load-more__spinner">
         <VProgressCircular indeterminate size="20" width="2.5" color="primary" />
         <span>{{ t('common.loading') }}</span>
       </div>
-      <VBtn v-else variant="tonal" size="small" rounded="pill" @click="load(true)">
+      <VBtn v-else-if="more && windowFull" variant="tonal" size="small" rounded="pill" @click="moveWindow(true)">
+        {{ t('localLibrary.nextPage') }}
+      </VBtn>
+      <VBtn v-else-if="more" variant="tonal" size="small" rounded="pill" @click="load(true)">
         {{ t('common.loadMore') }}
       </VBtn>
     </div>
@@ -2834,6 +2963,11 @@ onBeforeUnmount(() => {
   gap: var(--ll-card-gap, 16px);
   padding-inline: 0.5rem;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--ll-card-min, 144px), 100%), 1fr));
+}
+
+.ll-virtual-grid {
+  padding-inline: 0.5rem;
+  scroll-margin-block-start: 5rem;
 }
 
 /* 详情页横向滚动单集滑轨（每页 20 条，滚动至左右顶点时浮动显示翻页箭头） */
@@ -3350,6 +3484,71 @@ onBeforeUnmount(() => {
   color: var(--mp-warning-fg);
 }
 
+.ll-media-series {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  max-inline-size: 100%;
+  margin-block-end: 0.25rem;
+  color: var(--mp-fg);
+  font-size: var(--mp-text-title);
+  font-weight: 600;
+  line-height: 1.4rem;
+}
+
+@media (width >= 1280px) {
+  .ll-media-series {
+    justify-content: flex-start;
+  }
+}
+
+.ll-media-series-link,
+.ll-media-series-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-inline-size: 100%;
+  color: var(--mp-fg);
+  opacity: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.ll-media-series-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.ll-media-series-link:hover,
+.ll-media-series-link:focus-visible {
+  color: var(--mp-primary-fg);
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.ll-media-series-link--season,
+.ll-media-series-text--season {
+  opacity: 0.8;
+}
+
+.ll-media-series-icon {
+  flex: none;
+  opacity: 0.85;
+}
+
+.ll-media-series-sep {
+  flex: none;
+  opacity: 0.55;
+}
+
 .ll-media-title-row {
   display: flex;
   flex-direction: column;
@@ -3793,6 +3992,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 12px;
   min-block-size: 64px;
   margin-block-start: 20px;
 }
