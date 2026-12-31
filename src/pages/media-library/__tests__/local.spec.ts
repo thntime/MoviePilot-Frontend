@@ -39,38 +39,46 @@ describe('本地媒体库', () => {
     expect(formatEpisodeCode({ season_number: null, episode_number: 120 })).toBe('E120')
   })
 
-  it('到达六页后换用新的分页窗口，可返回且不重复请求分库与筛选项', async () => {
+  it('使用较小分页并在首屏未满时自动续载至满屏，不再显示加载更多或下一页按钮', async () => {
     const offsets: number[] = []
-    calls.get.mockImplementation((url: string, { params }: { params?: Record<string, unknown> } = {}) => {
-      if (url.endsWith('/library')) return [{ id: 'movies', name: '电影' }]
-      if (url.endsWith('/filters')) return {}
-      if (url.endsWith('/browse')) {
-        const start = Number(params?.start_index)
-        offsets.push(start)
-        return {
-          items: [{ item_id: `movie-${start}`, title: `窗口影片 ${start}`, item_type: 'Movie' }],
-          total_count: 7,
-          has_more: start < 216,
-          next_start_index: start + 36,
-        }
-      }
+    const limits: number[] = []
+    const scrollHeightSpy = vi.spyOn(document.body, 'scrollHeight', 'get').mockImplementation(() => {
+      // 前 2 页共 48 条未铺满 1000px 视口，加载第 3 页后超过视口高度自动停止。
+      return offsets.length < 3 ? 600 : 1400
     })
-    const { container } = await renderWithProviders(Library, { initialRoute: '/media-library/local' })
-    expect(await screen.findByText('窗口影片 0')).toBeTruthy()
-    for (let page = 1; page < 6; page++) {
-      await fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
-      await waitFor(() => expect(offsets.at(-1)).toBe(page * 36))
+    const innerHeightDescriptor = Object.getOwnPropertyDescriptor(window, 'innerHeight')
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1000 })
+    try {
+      calls.get.mockImplementation((url: string, { params }: { params?: Record<string, unknown> } = {}) => {
+        if (url.endsWith('/library')) return [{ id: 'movies', name: '电影' }]
+        if (url.endsWith('/filters')) return {}
+        if (url.endsWith('/browse')) {
+          const start = Number(params?.start_index)
+          const limit = Number(params?.limit)
+          offsets.push(start)
+          limits.push(limit)
+          return {
+            items: [{ item_id: `movie-${start}`, title: `自动影片 ${start}`, item_type: 'Movie' }],
+            total_count: 100,
+            has_more: start + limit < 100,
+            next_start_index: start + limit,
+          }
+        }
+      })
+      await renderWithProviders(Library, { initialRoute: '/media-library/local' })
+      expect(await screen.findByText('自动影片 0')).toBeTruthy()
+      await waitFor(() => expect(offsets).toEqual([0, 24, 48]))
+      expect(limits).toEqual([24, 24, 24])
+      expect(await screen.findByText('自动影片 48')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '下一页' })).toBeNull()
+      expect(
+        calls.get.mock.calls.filter(([url]) => ['mediaserver/library', 'mediaserver/filters'].includes(url)),
+      ).toHaveLength(2)
+    } finally {
+      scrollHeightSpy.mockRestore()
+      if (innerHeightDescriptor) Object.defineProperty(window, 'innerHeight', innerHeightDescriptor)
     }
-    await fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
-    expect(await screen.findByText('窗口影片 216')).toBeTruthy()
-    expect(container.querySelector('.ll-virtual-grid')?.textContent).not.toContain('窗口影片 0')
-    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: '上一页' }))
-    expect(await screen.findByText('窗口影片 0')).toBeTruthy()
-    expect(offsets).toEqual([0, 36, 72, 108, 144, 180, 216, 0])
-    expect(
-      calls.get.mock.calls.filter(([url]) => ['mediaserver/library', 'mediaserver/filters'].includes(url)),
-    ).toHaveLength(2)
   })
 
   it('版本选择区分同规格原画，兼容转码保留档位和字幕说明', () => {
@@ -1457,5 +1465,265 @@ describe('本地媒体库', () => {
       if (origWebkitEnter) Object.defineProperty(HTMLVideoElement.prototype, 'webkitEnterFullscreen', origWebkitEnter)
       else delete (HTMLVideoElement.prototype as { webkitEnterFullscreen?: unknown }).webkitEnterFullscreen
     }
+  })
+
+  it('KeepAlive 返回媒体库后重新核对索引进度、恢复轮询，并在后台完成时刷新列表且不重复首屏请求', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let scanCalls = 0
+      let browseCalls = 0
+      let scanPayload = {
+        state: 'running',
+        library_id: 'movies',
+        progress: 25,
+        updated_at: 100,
+        changed: 0,
+        removed: 0,
+        message: '扫描阶段 1',
+      }
+      calls.get.mockImplementation((url: string) => {
+        if (url.endsWith('/library')) return [{ id: 'movies', name: '电影' }]
+        if (url.endsWith('/filters')) return { genres: ['科幻'], years: [2024], item_types: ['Movie'] }
+        if (url === 'mediaserver/local-libraries') {
+          scanCalls++
+          return { folders: [], revision: `r${scanCalls}`, members: {}, scan: { ...scanPayload } }
+        }
+        if (url.endsWith('/browse')) {
+          browseCalls++
+          return {
+            items: [{ item_id: `m-${browseCalls}`, item_type: 'Movie', title: `索引影片 ${browseCalls}` }],
+            total_count: 1,
+            has_more: false,
+            next_start_index: 1,
+          }
+        }
+        return {}
+      })
+
+      const KeepAliveHost = defineComponent({
+        setup() {
+          const route = useRoute()
+          const isKeepAliveRoute = computed(() => Boolean(route.meta.keepAlive))
+          return { route, isKeepAliveRoute }
+        },
+        template: `
+          <router-view v-slot="{ Component }">
+            <keep-alive :max="24">
+              <component :is="Component" v-if="isKeepAliveRoute" :key="route.path" />
+            </keep-alive>
+            <component :is="Component" v-if="!isKeepAliveRoute" :key="route.fullPath" />
+          </router-view>
+        `,
+      })
+
+      const { router } = await renderWithProviders(KeepAliveHost, {
+        initialRoute: '/media-library/local',
+        initialState: { user: { superUser: true, userID: 1, userName: 'admin' } },
+        routes: [
+          { path: '/media-library/local', component: Library, meta: { keepAlive: true } },
+          { path: '/discover', component: { template: '<div>探索占位</div>' } },
+        ],
+      })
+
+      expect(await screen.findByText('正在扫描 · 约 25%')).toBeTruthy()
+      expect(await screen.findByText('索引影片 1')).toBeTruthy()
+      // 首次 KeepAlive 激活不应与 onMounted 重复请求索引状态
+      expect(scanCalls).toBe(1)
+
+      // 离开媒体库：停用后即使推进时间也不应继续轮询
+      await router.push('/discover')
+      expect(await screen.findByText('探索占位')).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(scanCalls).toBe(1)
+
+      // 后台进度推进后返回媒体库：应立即拉取最新进度并恢复轮询
+      scanPayload = { ...scanPayload, progress: 68, updated_at: 101, message: '扫描阶段 2' }
+      await router.push('/media-library/local')
+      expect(await screen.findByText('正在扫描 · 约 68%')).toBeTruthy()
+      expect(screen.getByText('扫描阶段 2')).toBeTruthy()
+      expect(scanCalls).toBe(2)
+
+      // 推进轮询周期后索引完成：应展示结果卡片并自动刷新媒体列表
+      scanPayload = {
+        state: 'complete',
+        library_id: 'movies',
+        progress: 100,
+        updated_at: 102,
+        changed: 3,
+        removed: 1,
+        message: '',
+      }
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(await screen.findByText(/更新 3 部，移除 1 部/u)).toBeTruthy()
+      expect(await screen.findByText('索引影片 2')).toBeTruthy()
+      expect(scanCalls).toBe(3)
+      expect(browseCalls).toBe(2)
+
+      // 离页期间完成时，返回也应立即同步结果并刷新列表
+      scanPayload = {
+        state: 'running',
+        library_id: 'movies',
+        progress: 40,
+        updated_at: 103,
+        changed: 0,
+        removed: 0,
+        message: '二次扫描',
+      }
+      await router.push('/discover')
+      expect(await screen.findByText('探索占位')).toBeTruthy()
+      await router.push('/media-library/local')
+      expect(await screen.findByText('正在扫描 · 约 40%')).toBeTruthy()
+      expect(scanCalls).toBe(4)
+
+      scanPayload = {
+        state: 'complete',
+        library_id: 'movies',
+        progress: 100,
+        updated_at: 104,
+        changed: 1,
+        removed: 0,
+        message: '',
+      }
+      await router.push('/discover')
+      expect(await screen.findByText('探索占位')).toBeTruthy()
+      await router.push('/media-library/local')
+      expect(await screen.findByText(/更新 1 部，移除 0 部/u)).toBeTruthy()
+      expect(await screen.findByText('索引影片 3')).toBeTruthy()
+      expect(scanCalls).toBe(5)
+      expect(browseCalls).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('停用媒体库后迟到的索引状态响应不会覆盖状态或重启后台轮询', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let resolveFirstScan!: (value: unknown) => void
+      let scanCalls = 0
+      calls.get.mockImplementation((url: string) => {
+        if (url.endsWith('/library')) return [{ id: 'movies', name: '电影' }]
+        if (url.endsWith('/filters')) return {}
+        if (url === 'mediaserver/local-libraries') {
+          scanCalls++
+          if (scanCalls === 1) return new Promise(resolve => (resolveFirstScan = resolve))
+          return {
+            folders: [],
+            revision: 'r2',
+            members: {},
+            scan: { state: 'idle', progress: 0, updated_at: 2, changed: 0, removed: 0 },
+          }
+        }
+        if (url.endsWith('/browse')) {
+          return {
+            items: [{ item_id: 'm-1', item_type: 'Movie', title: '占位影片' }],
+            total_count: 1,
+            has_more: false,
+            next_start_index: 1,
+          }
+        }
+        return {}
+      })
+
+      const KeepAliveHost = defineComponent({
+        setup() {
+          const route = useRoute()
+          const isKeepAliveRoute = computed(() => Boolean(route.meta.keepAlive))
+          return { route, isKeepAliveRoute }
+        },
+        template: `
+          <router-view v-slot="{ Component }">
+            <keep-alive :max="24">
+              <component :is="Component" v-if="isKeepAliveRoute" :key="route.path" />
+            </keep-alive>
+            <component :is="Component" v-if="!isKeepAliveRoute" :key="route.fullPath" />
+          </router-view>
+        `,
+      })
+
+      const { router } = await renderWithProviders(KeepAliveHost, {
+        initialRoute: '/media-library/local',
+        initialState: { user: { superUser: true, userID: 1, userName: 'admin' } },
+        routes: [
+          { path: '/media-library/local', component: Library, meta: { keepAlive: true } },
+          { path: '/discover', component: { template: '<div>探索占位</div>' } },
+        ],
+      })
+
+      expect(await screen.findByText('占位影片')).toBeTruthy()
+      await router.push('/discover')
+      expect(await screen.findByText('探索占位')).toBeTruthy()
+
+      resolveFirstScan({
+        folders: [],
+        revision: 'r1',
+        members: {},
+        scan: { state: 'running', progress: 15, updated_at: 1, changed: 0, removed: 0, message: '迟到响应' },
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(scanCalls).toBe(1)
+
+      await router.push('/media-library/local')
+      await waitFor(() => expect(scanCalls).toBe(2))
+      expect(screen.queryByText('正在扫描 · 约 15%')).toBeNull()
+      expect(screen.queryByText('迟到响应')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('普通成员返回仍处于建库中的 KeepAlive 媒体库页时重新查询目录状态', async () => {
+    let libraryCalls = 0
+    calls.get.mockImplementation((url: string) => {
+      if (url.endsWith('/library')) {
+        libraryCalls++
+        return [{ id: 'movies', name: '电影', index_state: libraryCalls === 1 ? 'indexing' : null }]
+      }
+      if (url.endsWith('/filters')) return {}
+      if (url.endsWith('/browse')) {
+        return {
+          items: [{ item_id: 'm-1', item_type: 'Movie', title: '普通成员影片' }],
+          total_count: 1,
+          has_more: false,
+          next_start_index: 1,
+        }
+      }
+      return {}
+    })
+
+    const KeepAliveHost = defineComponent({
+      setup() {
+        const route = useRoute()
+        const isKeepAliveRoute = computed(() => Boolean(route.meta.keepAlive))
+        return { route, isKeepAliveRoute }
+      },
+      template: `
+        <router-view v-slot="{ Component }">
+          <keep-alive :max="24">
+            <component :is="Component" v-if="isKeepAliveRoute" :key="route.path" />
+          </keep-alive>
+          <component :is="Component" v-if="!isKeepAliveRoute" :key="route.fullPath" />
+        </router-view>
+      `,
+    })
+
+    const { router } = await renderWithProviders(KeepAliveHost, {
+      initialRoute: '/media-library/local',
+      initialState: { user: { superUser: false, userID: 2, userName: 'member' } },
+      routes: [
+        { path: '/media-library/local', component: Library, meta: { keepAlive: true } },
+        { path: '/discover', component: { template: '<div>探索占位</div>' } },
+      ],
+    })
+
+    expect(await screen.findByText('普通成员影片')).toBeTruthy()
+    expect(await screen.findByText('正在建立媒体库索引，完成后会自动显示内容。')).toBeTruthy()
+
+    await router.push('/discover')
+    expect(await screen.findByText('探索占位')).toBeTruthy()
+
+    await router.push('/media-library/local')
+    await waitFor(() => expect(libraryCalls).toBe(2))
+    await waitFor(() => expect(screen.queryByText('正在建立媒体库索引，完成后会自动显示内容。')).toBeNull())
   })
 })
