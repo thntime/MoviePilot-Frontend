@@ -1,6 +1,6 @@
 import { isMusicEnabled } from '@/utils/musicFeature'
 // 权限类型定义
-export type UserPermissionCategoryKey = 'discovery' | 'search' | 'subscribe' | 'manage' | 'agent'
+export type UserPermissionCategoryKey = 'discovery' | 'search' | 'subscribe' | 'manage' | 'library' | 'agent'
 export type UserPermissionKey = UserPermissionCategoryKey | 'admin'
 export type UserPermissionFeatureKey = string
 export type UserPermissionFeatureMap = Record<UserPermissionFeatureKey, boolean>
@@ -19,6 +19,7 @@ export interface UserPermissions {
   search: boolean // 搜索权限
   subscribe: boolean // 订阅权限
   manage: boolean // 管理权限
+  library: boolean // 媒体库及播放权限
   agent: boolean // 智能助手权限
   admin?: boolean // 管理员权限，仅用于前端入口标识，实际由 is_superuser 决定
   features?: UserPermissionFeatureMap // 功能级权限，缺省功能默认继承分类权限
@@ -180,10 +181,35 @@ export function normalizeUserPermissions(
     search: permissionData.search ?? DEFAULT_PERMISSIONS.search,
     subscribe: permissionData.subscribe ?? DEFAULT_PERMISSIONS.subscribe,
     manage: permissionData.manage ?? DEFAULT_PERMISSIONS.manage,
+    library: permissionData.library === true,
     agent: permissionData.agent ?? DEFAULT_PERMISSIONS.agent,
     admin: permissionData.admin ?? DEFAULT_PERMISSIONS.admin,
     features,
   }
+}
+
+/** 登录与会话恢复采用后端实际授予的分类。旧接口完全没有权限字段时保留历史默认值。 */
+export function sessionPermissions(permissions?: Partial<UserPermissions> | null): UserPermissions {
+  if (permissions === undefined) return normalizeUserPermissions()
+  return {
+    ...normalizeUserPermissions(permissions),
+    discovery: permissions?.discovery === true,
+    search: permissions?.search === true,
+    subscribe: permissions?.subscribe === true,
+    manage: permissions?.manage === true,
+    agent: permissions?.agent === true,
+  }
+}
+
+/** 对齐后端 media.sources 的可选权限，媒体库目录授权本身不包含媒体数据源。 */
+export function canLoadMediaSources(superUser: boolean, permissions: Partial<UserPermissions>): boolean {
+  return (
+    superUser ||
+    permissions.discovery === true ||
+    permissions.subscribe === true ||
+    permissions.manage === true ||
+    hasFeaturePermission(permissions, PERMISSION_FEATURE.SEARCH_RESOURCE, 'search')
+  )
 }
 
 /** 构造权限检查上下文，统一超级管理员标记、分类权限与功能权限字段。 */
@@ -203,6 +229,7 @@ export const DEFAULT_PERMISSIONS: UserPermissions = {
   search: true,
   subscribe: true,
   manage: false,
+  library: false,
   agent: false,
   admin: false,
   features: {},
@@ -214,6 +241,7 @@ export const ADMIN_PERMISSIONS: UserPermissions = {
   search: true,
   subscribe: true,
   manage: true,
+  library: true,
   agent: true,
   admin: true,
   features: buildDefaultFeaturePermissions(),
