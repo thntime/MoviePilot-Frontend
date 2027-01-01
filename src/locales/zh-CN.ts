@@ -2608,6 +2608,7 @@ export default {
     aiRecommendError: '智能推荐失败',
     aiRecommendFilterOutOfScope: '当前筛选结果都来自继续加载的页面，智能推荐目前只覆盖首次搜索结果',
     refreshSearch: '重新搜索',
+    verificationPending: '校验中',
     customResource: {
       addResource: '添加资源',
       title: '添加网盘资源',

@@ -150,6 +150,18 @@ describe('TorrentCard approved regressions', () => {
     })
   })
 
+  it('shows a pending badge and blocks download until verification completes', async () => {
+    const context = createContext({
+      torrent: { download_type: 'netdisk', verification_state: 'pending' },
+    })
+    const { container } = await renderCard(context)
+
+    expect(screen.getByTestId('verification-pending-badge')).toBeTruthy()
+    await fireEvent.click(getCard(container))
+
+    expect(mocks.openSharedDialog).not.toHaveBeenCalled()
+  })
+
   it('shows unconfirmed music evidence and never forwards a cached target ID', async () => {
     const context = createContext({
       media: { type: '音乐', title: '旧目标', title_year: '旧目标 (2003)' },

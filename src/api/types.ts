@@ -1843,6 +1843,10 @@ export interface TorrentInfo {
   netdisk_platform?: string
   // 网盘分享提取码
   share_password?: string
+  // 网盘候选校验状态；pending 表示待确认，verified 表示已确认
+  verification_state?: 'pending' | 'verified'
+  // 后台校验任务标识
+  verification_job_id?: string
 }
 
 // 字幕信息

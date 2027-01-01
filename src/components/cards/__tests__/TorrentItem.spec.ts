@@ -158,6 +158,18 @@ describe('TorrentItem approved regressions', () => {
     expect(mocks.openSharedDialog).not.toHaveBeenCalled()
   })
 
+  it('shows a pending badge and blocks download until verification completes', async () => {
+    const context = createContext({
+      torrent: { download_type: 'netdisk', verification_state: 'pending' },
+    })
+    const { container } = await renderItem(context)
+
+    expect(screen.getByTestId('verification-pending-badge')).toBeTruthy()
+    await fireEvent.click(getItem(container))
+
+    expect(mocks.openSharedDialog).not.toHaveBeenCalled()
+  })
+
   it('keeps the current site icon when an older request resolves last', async () => {
     const oldIcon = createDeferred<string>()
     const currentIcon = createDeferred<string>()

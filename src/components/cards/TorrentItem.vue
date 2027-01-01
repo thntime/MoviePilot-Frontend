@@ -49,6 +49,8 @@ const netdiskPlatformName = computed(() => getNetdiskPlatformName(t, torrent.val
 
 // 手动添加的资源带 custom 标签，用独立徽标与站点资源区分。
 const isCustomResource = computed(() => (torrent.value?.labels || []).includes('custom'))
+// 后台校验未完成前只展示候选，不允许进入下载确认。
+const isVerificationPending = computed(() => torrent.value?.verification_state === 'pending')
 
 // 查询站点图标
 async function getSiteIcon(site: number | undefined) {
@@ -90,6 +92,7 @@ function getPromotionClass(kind?: TorrentPromotionKind) {
 
 /** 待确认音乐只提交资源本身，避免继承缓存中的目标媒体身份。 */
 async function handleAddDownload() {
+  if (isVerificationPending.value) return
   // 打开下载对话框
   openSharedDialog(
     AddDownloadDialog,
@@ -140,6 +143,7 @@ watch(
         'app-hover-lift-card mb-2 rounded': !isDesktopLayout,
         'torrent-item--desktop no-blur': isDesktopLayout,
         'border-start border-success border-3 opacity-85': isDownloaded,
+        'cursor-not-allowed': isVerificationPending,
       }"
       @click="handleAddDownload"
     >
@@ -184,6 +188,16 @@ watch(
             data-testid="custom-resource-badge"
           >
             {{ t('resource.customResource.badge') }}
+          </VChip>
+          <VChip
+            v-if="isVerificationPending"
+            class="rounded-sm font-weight-semibold me-2"
+            color="info"
+            variant="tonal"
+            size="small"
+            data-testid="verification-pending-badge"
+          >
+            {{ t('resource.verificationPending') }}
           </VChip>
           <MusicMatchBadge :context="props.torrent" />
           <VChip

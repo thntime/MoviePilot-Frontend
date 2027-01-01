@@ -2608,6 +2608,7 @@ export default {
     aiRecommendError: '智能推薦失敗',
     aiRecommendFilterOutOfScope: '目前篩選結果都來自繼續載入的頁面，智能推薦目前只涵蓋首次搜尋結果',
     refreshSearch: '重新搜尋',
+    verificationPending: '校驗中',
     customResource: {
       addResource: '新增資源',
       title: '新增網盤資源',

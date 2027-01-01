@@ -2665,6 +2665,7 @@ export default {
     aiRecommendFilterOutOfScope:
       'The filtered results all come from loaded additional pages; AI recommendation currently covers only the first search results.',
     refreshSearch: 'Re-search',
+    verificationPending: 'Verifying',
     customResource: {
       addResource: 'Add resource',
       title: 'Add a netdisk resource',

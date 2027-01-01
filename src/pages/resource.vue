@@ -861,11 +861,43 @@ function setSubtitleStreamResults(items: SubtitleInfo[]) {
 function appendStreamResults(items: Context[]) {
   if (!items.length) return
 
-  pendingStreamItems.unshift(...items)
+  const remaining = items.filter(item => !promotePendingStreamItem(item))
+  if (remaining.length) {
+    pendingStreamItems.unshift(...remaining)
+  }
   if (pendingStreamItems.length > streamPreviewBufferLimit) {
     pendingStreamItems = pendingStreamItems.slice(0, streamPreviewBufferLimit)
   }
   scheduleStreamFlush()
+}
+
+/** 用分享链接识别同一条候选，避免校验结果把待确认项追加成重复卡片。 */
+function streamResultIdentity(item: Context): string {
+  const info = item.torrent_info
+  return info?.enclosure || info?.page_url || `${info?.site_name || ''}-${info?.title || ''}`
+}
+
+/** 已确认候选到达时替换原待确认项；未找到对应项时返回 false 按新增处理。 */
+function promotePendingStreamItem(item: Context): boolean {
+  if (item.torrent_info?.verification_state !== 'verified') return false
+  const identity = streamResultIdentity(item)
+  const pendingIndex = pendingStreamItems.findIndex(
+    candidate =>
+      candidate.torrent_info?.verification_state === 'pending' && streamResultIdentity(candidate) === identity,
+  )
+  if (pendingIndex >= 0) {
+    pendingStreamItems[pendingIndex] = item
+    return true
+  }
+  const previewIndex = streamPreviewDataList.value.findIndex(
+    candidate =>
+      candidate.torrent_info?.verification_state === 'pending' && streamResultIdentity(candidate) === identity,
+  )
+  if (previewIndex >= 0) {
+    streamPreviewDataList.value[previewIndex] = item
+    return true
+  }
+  return false
 }
 
 // 追加流式字幕搜索预览结果

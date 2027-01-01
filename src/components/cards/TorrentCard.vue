@@ -54,6 +54,8 @@ const netdiskPlatformName = computed(() => getNetdiskPlatformName(t, torrent.val
 
 // 手动添加的资源带 custom 标签，用独立徽标与站点资源区分。
 const isCustomResource = computed(() => (torrent.value?.labels || []).includes('custom'))
+// 后台校验未完成前只展示候选，不允许进入下载确认。
+const isVerificationPending = computed(() => torrent.value?.verification_state === 'pending')
 
 // 添加下载成功
 function addDownloadSuccess(url: string) {
@@ -91,6 +93,7 @@ async function handleAddDownload(item: Context | null = null) {
   if (item && !isNullOrEmptyObject(item)) {
     downloadItem.value = item
   }
+  if (downloadItem.value?.torrent_info?.verification_state === 'pending') return
   // 打开下载对话框
   openSharedDialog(
     AddDownloadDialog,
@@ -158,8 +161,12 @@ watch(
       :width="props.width || '100%'"
       :variant="isDownloaded ? 'outlined' : 'flat'"
       @click="handleAddDownload(props.torrent)"
-      class="app-hover-lift-card h-full cursor-pointer d-flex flex-column overflow-hidden torrent-card"
-      :class="{ 'border-success border-2 opacity-85': isDownloaded }"
+      class="app-hover-lift-card h-full d-flex flex-column overflow-hidden torrent-card"
+      :class="{
+        'cursor-pointer': !isVerificationPending,
+        'cursor-not-allowed': isVerificationPending,
+        'border-success border-2 opacity-85': isDownloaded,
+      }"
       hover
     >
       <!-- 优惠标签 -->
@@ -252,6 +259,17 @@ watch(
             data-testid="custom-resource-badge"
           >
             {{ t('resource.customResource.badge') }}
+          </VChip>
+          <!-- 后台校验未完成的网盘候选只展示，不允许下载 -->
+          <VChip
+            v-if="isVerificationPending"
+            class="rounded-sm font-weight-semibold"
+            color="info"
+            variant="tonal"
+            size="x-small"
+            data-testid="verification-pending-badge"
+          >
+            {{ t('resource.verificationPending') }}
           </VChip>
           <!-- 网盘平台徽标 -->
           <VChip

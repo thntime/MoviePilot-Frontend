@@ -203,7 +203,8 @@ const CustomResourceDialogStub = defineComponent({
   },
 })
 
-const SubtitleCardStub = defineComponent({  props: {
+const SubtitleCardStub = defineComponent({
+  props: {
     subtitle: { type: Object, required: true },
     mediaSource: String,
     mediaId: String,
@@ -615,6 +616,23 @@ describe('resource page search flow', () => {
     const panel = await screen.findByRole('status', { name: '本页搜索情况' })
     expect(panel).toHaveTextContent('候选 0 · 保留 0')
     expect(panel).not.toHaveTextContent('规则“中文字幕”未应用')
+  })
+
+  it('promotes a pending preview in place when the verified candidate arrives', async () => {
+    await renderResource({ path: '/resource', query: { keyword: '渐进校验', result_type: 'torrent' } })
+    const source = await latestEventSource()
+    const pending = createTorrent({ title: '待确认资源', pageUrl: 'https://example.test/same-share' })
+    pending.torrent_info!.verification_state = 'pending'
+    source.message({ type: 'append', items: [pending], total_items: 1 })
+    expect(await screen.findByText('待确认资源')).toBeInTheDocument()
+
+    const verified = createTorrent({ title: '已确认资源', pageUrl: 'https://example.test/same-share' })
+    verified.torrent_info!.verification_state = 'verified'
+    source.message({ type: 'append', items: [verified], total_items: 1, verification_update: true })
+
+    expect(await screen.findByText('已确认资源')).toBeInTheDocument()
+    expect(screen.queryByText('待确认资源')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('torrent-card')).toHaveLength(1)
   })
 
   it('restores optional diagnostics with the matching remembered results', async () => {
