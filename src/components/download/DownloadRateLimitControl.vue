@@ -9,6 +9,7 @@ interface NetdiskRateLimitData {
   rate_limit_kb: number
   effective_limit_kb: number
   scheduled: boolean
+  schedule_enabled: boolean
 }
 
 /** 快捷限速预设，数值单位为 MB/s；0 表示不限速。 */
@@ -22,11 +23,13 @@ const { t } = useI18n()
 const $toast = useToast()
 const inputId = useId()
 const hintId = useId()
+const scheduleHintId = useId()
 
 const rateLimitState = ref<NetdiskRateLimitData | null>(null)
 const rateLimitInput = ref('')
 const rateLimitLoading = ref(false)
 const rateLimitSaving = ref(false)
+const scheduleSaving = ref(false)
 const rateLimitJustSaved = ref(false)
 const rateLimitInputEl = ref<HTMLInputElement | null>(null)
 let savedFeedbackTimer: ReturnType<typeof setTimeout> | undefined
@@ -37,7 +40,8 @@ function formatRateLimitMb(kilobytes: number) {
 }
 
 const effectiveRateLimitMb = computed(() => formatRateLimitMb(rateLimitState.value?.effective_limit_kb ?? 0))
-const rateLimitDisabled = computed(() => rateLimitSaving.value || rateLimitLoading.value)
+const rateLimitBusy = computed(() => rateLimitSaving.value || scheduleSaving.value)
+const rateLimitDisabled = computed(() => rateLimitBusy.value || rateLimitLoading.value)
 const isRateLimitDirty = computed(() => {
   if (!rateLimitState.value) return false
   const raw = String(rateLimitInput.value ?? '').trim()
@@ -92,7 +96,7 @@ async function loadNetdiskRateLimit() {
 
 /** 保存全局限速；请求在途时禁用控件并丢弃重复提交。 */
 async function saveNetdiskRateLimit() {
-  if (rateLimitSaving.value) return
+  if (rateLimitDisabled.value) return
   const raw = String(rateLimitInput.value ?? '').trim()
   const megabytes = Number(raw)
   if (!raw || !Number.isFinite(megabytes) || megabytes < 0) {
@@ -116,6 +120,28 @@ async function saveNetdiskRateLimit() {
     $toast.error(t('downloading.rateLimitSaveFailed'))
   } finally {
     rateLimitSaving.value = false
+  }
+}
+
+/** 只保存时段开关，成功时只更新状态，不覆盖输入框里尚未应用的限速值。 */
+async function toggleScheduleEnabled() {
+  if (!rateLimitState.value || rateLimitDisabled.value) return
+  const next = !rateLimitState.value.schedule_enabled
+  clearSavedFeedback()
+  scheduleSaving.value = true
+  try {
+    const state = await api.put<NetdiskRateLimitData>(
+      'download/netdisk/rate-limit',
+      { schedule_enabled: next },
+      { feedback: 'silent' },
+    )
+    rateLimitState.value = state
+    $toast.success(t('downloading.rateLimitScheduleSaved'))
+  } catch (error) {
+    console.error(error)
+    $toast.error(t('downloading.rateLimitScheduleSaveFailed'))
+  } finally {
+    scheduleSaving.value = false
   }
 }
 
@@ -171,7 +197,7 @@ onBeforeUnmount(clearSavedFeedback)
     class="rate-limit"
     :class="{ 'is-dirty': isRateLimitDirty, 'is-saved': rateLimitJustSaved }"
     data-testid="netdisk-rate-limit"
-    :aria-busy="rateLimitSaving"
+    :aria-busy="rateLimitBusy"
   >
     <div class="rate-limit__heading">
       <div class="rate-limit__title-group">
@@ -180,7 +206,7 @@ onBeforeUnmount(clearSavedFeedback)
         </span>
         <label class="rate-limit__title" :for="inputId">{{ t('downloading.rateLimitTitle') }}</label>
         <span
-          v-if="rateLimitState.scheduled"
+          v-if="rateLimitState.scheduled && rateLimitState.schedule_enabled"
           class="rate-limit__badge num"
           data-testid="netdisk-rate-limit-scheduled"
           :title="t('downloading.rateLimitScheduledHint', { limit: effectiveRateLimitMb })"
@@ -255,6 +281,26 @@ onBeforeUnmount(clearSavedFeedback)
         >
           {{ preset === 0 ? t('downloading.rateLimitUnlimited') : `${preset} MB/s` }}
         </button>
+      </div>
+      <div class="rate-limit__schedule">
+        <button
+          type="button"
+          class="rate-limit__schedule-toggle"
+          role="switch"
+          :aria-checked="rateLimitState.schedule_enabled"
+          :aria-describedby="scheduleHintId"
+          :disabled="rateLimitDisabled"
+          data-testid="netdisk-rate-limit-schedule-switch"
+          @click="toggleScheduleEnabled"
+        >
+          <span class="rate-limit__switch-track" aria-hidden="true">
+            <span class="rate-limit__switch-thumb" />
+          </span>
+          <span>{{ t('downloading.rateLimitScheduleLabel') }}</span>
+        </button>
+        <span :id="scheduleHintId" class="rate-limit__schedule-hint">
+          {{ t('downloading.rateLimitScheduleHint') }}
+        </span>
       </div>
     </div>
   </section>
@@ -578,11 +624,98 @@ onBeforeUnmount(clearSavedFeedback)
   transform: scale(0.96);
 }
 
+.rate-limit__schedule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.625rem;
+  min-inline-size: 0;
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid color-mix(in srgb, rgb(var(--v-theme-on-surface)) 10%, transparent);
+}
+
+.rate-limit__schedule-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 88%, transparent);
+  font: inherit;
+  font-size: var(--mp-text-caption);
+  font-weight: 600;
+  line-height: var(--mp-leading-tight);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rate-limit__schedule-toggle:focus-visible {
+  outline: 2px solid var(--mp-ring);
+  outline-offset: 2px;
+}
+
+.rate-limit__schedule-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.64;
+}
+
+.rate-limit__switch-track {
+  position: relative;
+  flex: 0 0 auto;
+  inline-size: 1.75rem;
+  block-size: 1rem;
+  border: 1px solid color-mix(in srgb, rgb(var(--v-theme-on-surface)) 18%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 12%, transparent);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.rate-limit__schedule-toggle[aria-checked='true'] .rate-limit__switch-track {
+  border-color: color-mix(in srgb, rgb(var(--v-theme-primary)) 64%, transparent);
+  background: rgb(var(--v-theme-primary));
+}
+
+.rate-limit__switch-thumb {
+  position: absolute;
+  inset-block-start: 0.125rem;
+  inset-inline-start: 0.125rem;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 72%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+  transition:
+    transform 160ms ease,
+    background-color 160ms ease;
+}
+
+.rate-limit__schedule-toggle[aria-checked='true'] .rate-limit__switch-thumb {
+  background: rgb(var(--v-theme-on-primary));
+  transform: translateX(0.75rem);
+}
+
+.rate-limit__schedule-hint {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 64%, transparent);
+  font-size: var(--mp-text-caption);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rate-limit,
   .rate-limit__control,
   .rate-limit__apply,
-  .rate-limit__preset {
+  .rate-limit__preset,
+  .rate-limit__switch-track,
+  .rate-limit__switch-thumb {
     transition-duration: 0.01ms;
   }
 

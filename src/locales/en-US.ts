@@ -2553,6 +2553,11 @@ export default {
     rateLimitScheduledHint:
       'Scheduled limit active: {limit} MB/s (this field saves the base limit outside scheduled windows).',
     rateLimitScheduledBadge: 'Scheduled · {limit} MB/s',
+    rateLimitScheduleLabel: 'Use scheduled rate limit',
+    rateLimitScheduleHint:
+      "When off, the schedule is ignored and the global download limit's base value applies; schedules are kept.",
+    rateLimitScheduleSaved: 'Scheduled rate limit setting updated',
+    rateLimitScheduleSaveFailed: 'Failed to save the scheduled rate limit setting. Please try again.',
     remainingTime: '{time} left',
     settings: {
       title: 'Advanced Settings',

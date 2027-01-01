@@ -2538,6 +2538,10 @@ export default {
     rateLimitLoadFailed: '全域下載限速讀取失敗',
     rateLimitScheduledHint: '目前時段限速生效中：{limit} MB/s（這裡儲存的是時段外基礎限速）',
     rateLimitScheduledBadge: '時段生效中 · {limit} MB/s',
+    rateLimitScheduleLabel: '採用時段限速',
+    rateLimitScheduleHint: '關閉後忽略時段表，按全域下載限速的常駐值限速；時段表保留',
+    rateLimitScheduleSaved: '時段限速設定已更新',
+    rateLimitScheduleSaveFailed: '時段限速設定儲存失敗，請重試',
     remainingTime: '剩餘 {time}',
   },
   resource: {

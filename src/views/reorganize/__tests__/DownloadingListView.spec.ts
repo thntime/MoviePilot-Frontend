@@ -540,12 +540,18 @@ describe('DownloadingListView netdisk rate limit', () => {
   const rateLimitUrl = new URL('download/netdisk/rate-limit', 'http://localhost/api/v1/').href
 
   function rateLimitData(
-    overrides: Partial<{ rate_limit_kb: number; effective_limit_kb: number; scheduled: boolean }> = {},
+    overrides: Partial<{
+      rate_limit_kb: number
+      effective_limit_kb: number
+      scheduled: boolean
+      schedule_enabled: boolean
+    }> = {},
   ) {
     return {
       rate_limit_kb: 10240,
       effective_limit_kb: 5120,
       scheduled: true,
+      schedule_enabled: true,
       ...overrides,
     }
   }
@@ -566,6 +572,9 @@ describe('DownloadingListView netdisk rate limit', () => {
     expect(screen.getByText('0 = 不限速')).toBeInTheDocument()
     expect(screen.getByText('MB/s')).toBeInTheDocument()
     expect(screen.getByTestId('netdisk-rate-limit-scheduled')).toHaveTextContent('5 MB/s')
+    const scheduleSwitch = screen.getByRole('switch', { name: '采用按时段限速' })
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('关闭后忽略时段表，按全局下载限速的常驻值限速；时段表保留')).toBeInTheDocument()
     expect(screen.getByTestId('downloading-control-deck')).toHaveClass('download-deck--with-rate')
     expect(screen.getByTestId('downloading-control-deck')).toContainElement(screen.getByTestId('netdisk-rate-limit'))
     expect(requested).toHaveBeenCalledOnce()
@@ -589,6 +598,107 @@ describe('DownloadingListView netdisk rate limit', () => {
     await screen.findByTestId('pause-all')
     expect(screen.queryByTestId('netdisk-rate-limit')).not.toBeInTheDocument()
     expect(requested).not.toHaveBeenCalled()
+  })
+
+  it('hides the scheduled badge and shows an unchecked switch when the schedule is disabled', async () => {
+    server.use(
+      http.get(rateLimitUrl, () =>
+        apiJson(rateLimitData({ schedule_enabled: false, scheduled: true, effective_limit_kb: 10240 })),
+      ),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const scheduleSwitch = await screen.findByRole('switch', { name: '采用按时段限速' })
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'false')
+    expect(screen.queryByTestId('netdisk-rate-limit-scheduled')).not.toBeInTheDocument()
+  })
+
+  it('saves only schedule_enabled, ignores double clicks and keeps unsaved input', async () => {
+    let calls = 0
+    const bodies: unknown[] = []
+    let releasePut = () => {}
+    const putGate = new Promise<void>(resolve => {
+      releasePut = resolve
+    })
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData())),
+      http.put(rateLimitUrl, async ({ request }) => {
+        calls += 1
+        bodies.push(await request.json())
+        await putGate
+        return apiJson(
+          rateLimitData({
+            schedule_enabled: false,
+            scheduled: false,
+            effective_limit_kb: 10240,
+          }),
+        )
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局下载限速')
+    await fireEvent.update(input, '7.5')
+    const scheduleSwitch = screen.getByRole('switch', { name: '采用按时段限速' })
+    await fireEvent.click(scheduleSwitch)
+    await waitFor(() => expect(calls).toBe(1))
+    expect(bodies).toEqual([{ schedule_enabled: false }])
+    expect(scheduleSwitch).toBeDisabled()
+    expect(input).toHaveValue(7.5)
+
+    await fireEvent.click(scheduleSwitch)
+    releasePut()
+
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('按时段限速设置已更新'))
+    expect(calls).toBe(1)
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'false')
+    expect(scheduleSwitch).toBeEnabled()
+    expect(input).toHaveValue(7.5)
+    expect(screen.queryByTestId('netdisk-rate-limit-scheduled')).not.toBeInTheDocument()
+  })
+
+  it('turns the schedule back on and restores the badge from the server response', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.get(rateLimitUrl, () =>
+        apiJson(rateLimitData({ schedule_enabled: false, scheduled: false, effective_limit_kb: 10240 })),
+      ),
+      http.put(rateLimitUrl, async ({ request }) => {
+        bodies.push(await request.json())
+        return apiJson(rateLimitData({ schedule_enabled: true, scheduled: true, effective_limit_kb: 5120 }))
+      }),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const scheduleSwitch = await screen.findByRole('switch', { name: '采用按时段限速' })
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'false')
+    await fireEvent.click(scheduleSwitch)
+
+    await waitFor(() => expect(bodies).toEqual([{ schedule_enabled: true }]))
+    await waitFor(() => expect(scheduleSwitch).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByTestId('netdisk-rate-limit-scheduled')).toHaveTextContent('5 MB/s')
+    expect(toastMocks.success).toHaveBeenCalledWith('按时段限速设置已更新')
+  })
+
+  it('keeps the original switch state and input when saving the schedule fails', async () => {
+    server.use(
+      http.get(rateLimitUrl, () => apiJson(rateLimitData())),
+      http.put(rateLimitUrl, () => apiFailureJson('nope', null, { status: 500 })),
+    )
+    await renderList({ name: 'netdisk-main', type: 'netdisk' }, { superUser: true, response: [] })
+
+    const input = await screen.findByLabelText('全局下载限速')
+    await fireEvent.update(input, '7.5')
+    const scheduleSwitch = screen.getByRole('switch', { name: '采用按时段限速' })
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'true')
+    await fireEvent.click(scheduleSwitch)
+
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith('按时段限速设置保存失败，请重试'))
+    expect(toastMocks.success).not.toHaveBeenCalled()
+    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'true')
+    expect(scheduleSwitch).toBeEnabled()
+    expect(input).toHaveValue(7.5)
+    expect(screen.getByTestId('netdisk-rate-limit-scheduled')).toHaveTextContent('5 MB/s')
   })
 
   it('saves MB/s as integer KB/s, ignores double clicks, and applies the server response', async () => {

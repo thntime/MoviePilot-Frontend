@@ -2501,6 +2501,10 @@ export default {
     rateLimitLoadFailed: '全局下载限速读取失败',
     rateLimitScheduledHint: '当前时段限速生效中：{limit} MB/s（这里保存的是时段外基础限速）',
     rateLimitScheduledBadge: '时段生效中 · {limit} MB/s',
+    rateLimitScheduleLabel: '采用按时段限速',
+    rateLimitScheduleHint: '关闭后忽略时段表，按全局下载限速的常驻值限速；时段表保留',
+    rateLimitScheduleSaved: '按时段限速设置已更新',
+    rateLimitScheduleSaveFailed: '按时段限速设置保存失败，请重试',
     remainingTime: '剩余 {time}',
     settings: {
       title: '高级设置',
