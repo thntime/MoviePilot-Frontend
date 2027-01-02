@@ -15,12 +15,16 @@ import {
   mediaServerResource,
   localSourceChoices,
   refreshLocalLibraryVisibility,
+  resolveOptimalLocalSource,
+  videoCodecParameter,
 } from '@/utils/localLibrary'
 import { getNavMenus } from '@/router/i18n-menu'
 import Library from '@/pages/media-library/local.vue'
+import GlobalAudioPlayerHost from '@/components/GlobalAudioPlayerHost.vue'
 import LocalLibraryCard from '@/components/cards/LocalLibraryCard.vue'
 import PlayerPage from '@/pages/media-library/play.vue'
 import Settings from '@/views/setting/LocalLibrarySettings.vue'
+import { closeGlobalAudioPlayer } from '@/composables/useGlobalAudioPlayer'
 
 const calls = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/api', () => ({ default: calls }))
@@ -34,6 +38,7 @@ describe('本地媒体库', () => {
     calls.get.mockReset()
     calls.post.mockReset()
     hasLocalLibrary.value = false
+    closeGlobalAudioPlayer()
   })
 
   it('远端代理重写为当前实例且精确绑定来源，本地资源检查仍拒绝远端来源', () => {
@@ -235,7 +240,7 @@ describe('本地媒体库', () => {
     ])
   })
 
-  it('专辑按曲目下钻，继续播放在页内迷你播放组件中定位到该成员上次收听的歌曲', async () => {
+  it('专辑按曲目下钻，继续播放在全局浮动播放条中定位到上次收听歌曲，离开音乐页仍保持浮动播放', async () => {
     calls.get.mockImplementation((url: string, { params }: { params?: Record<string, unknown> } = {}) => {
       if (url.endsWith('/library')) return [{ id: 'music', name: '音乐' }]
       if (url.endsWith('/detail'))
@@ -265,13 +270,28 @@ describe('本地媒体库', () => {
       }
     })
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    const { router } = await renderWithProviders(Library, {
+    const Shell = defineComponent({
+      components: { GlobalAudioPlayerHost },
+      template: '<div><router-view /><GlobalAudioPlayerHost nav-inset="16.25rem" /></div>',
+    })
+    const OtherPage = defineComponent({
+      template: '<div data-testid="other-page">仪表板页面</div>',
+    })
+    const { container, router } = await renderWithProviders(Shell, {
       initialRoute: '/media-library/local?library=music&item=album',
+      routes: [
+        { path: '/media-library/local', component: Library },
+        { path: '/dashboard', component: OtherPage },
+      ],
       global: { stubs: { VScrollToTopBtn: true } },
     })
     expect(await screen.findByText('曲目列表')).toBeTruthy()
     expect(await screen.findByText('测试艺人')).toBeTruthy()
     expect(screen.queryByText(/Snull|Enull/u)).toBeNull()
+    expect(screen.queryByRole('button', { name: '标为已看' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '标为未看' })).toBeNull()
+    expect(screen.getByRole('button', { name: '收藏' })).toBeTruthy()
+    expect(container.querySelector('.ll-media-action-secondary--single')).not.toBeNull()
     await fireEvent.click(await screen.findByRole('button', { name: '继续播放' }))
     await waitFor(() =>
       expect(calls.get).toHaveBeenCalledWith('mediaserver/stream-info', {
@@ -281,6 +301,18 @@ describe('本地媒体库', () => {
     )
     expect(open).not.toHaveBeenCalled()
     expect(router.currentRoute.value.path).toBe('/media-library/local')
+
+    // 播放条应通过 Teleport 挂载到 body，而非限制在页面内容容器内部。
+    const floatingDock = document.body.querySelector('.ll-mini-audio-dock') as HTMLElement | null
+    expect(floatingDock).not.toBeNull()
+    expect(container.querySelector('.ll-mini-audio-dock')).toBeNull()
+    expect(floatingDock?.style.getPropertyValue('--ll-mini-audio-nav-inset')).toBe('16.25rem')
+
+    // 离开音乐专辑页进入其他页面后，全局浮动播放条仍保持挂载且曲目不中断。
+    await router.push('/dashboard')
+    expect(await screen.findByTestId('other-page')).toBeTruthy()
+    expect(document.body.querySelector('.ll-mini-audio-dock')).not.toBeNull()
+    expect(document.body.querySelector('.ll-mini-audio__title')?.textContent).toBe('第二首')
     open.mockRestore()
   })
 
@@ -2097,5 +2129,176 @@ describe('本地媒体库', () => {
     await router.push('/media-library/local')
     await waitFor(() => expect(libraryCalls).toBe(2))
     await waitFor(() => expect(screen.queryByText('正在建立媒体库索引，完成后会自动显示内容。')).toBeNull())
+  })
+
+  it('音乐单曲详情隐藏标为已看按钮与观看状态规格项，保留播放与收藏按钮', async () => {
+    calls.get.mockImplementation((url: string) => {
+      if (url.endsWith('/library')) return [{ id: 'music', name: '音乐' }]
+      if (url.endsWith('/detail')) {
+        return {
+          item_id: 'track-1',
+          item_type: 'Audio',
+          title: '床边故事',
+          artist: '周杰伦',
+          album: '周杰伦的床边故事',
+          year: 2016,
+          duration_ms: 225000,
+          played: false,
+          media_sources: [
+            {
+              id: 'src-flac',
+              name: '01 床边故事.flac',
+              container: 'flac',
+              size: 28 * 1024 * 1024,
+              streams: [{ index: 0, type: 'audio', codec: 'flac', channels: 2, channel_layout: 'stereo' }],
+            },
+          ],
+        }
+      }
+      return { items: [], total_count: 0, has_more: false }
+    })
+
+    const { container } = await renderWithProviders(Library, {
+      initialRoute: '/media-library/local?library=music&item=track-1',
+      global: { stubs: { VScrollToTopBtn: true } },
+    })
+
+    expect(await screen.findByRole('heading', { name: '床边故事' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '立即播放' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '收藏' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '标为已看' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '标为未看' })).toBeNull()
+    expect(screen.queryByText('观看状态')).toBeNull()
+    expect(container.querySelector('.ll-media-action-secondary--single')).not.toBeNull()
+  })
+
+  it('通过 MediaCapabilities 协商 GPU 硬件解码选定 fMP4 原画直通，展示硬解与帧率诊断并支持逐级降级', async () => {
+    expect(videoCodecParameter({ type: 'video', codec: 'hevc', bit_depth: 8 })).toBe('hvc1.1.6.L120.90')
+    expect(videoCodecParameter({ type: 'video', codec: 'hevc', profile: 'Main 10', video_range: 'PQ' })).toBe(
+      'hvc1.2.4.L153.B0',
+    )
+    expect(videoCodecParameter({ type: 'video', codec: 'av1', bit_depth: 10 })).toBe('av01.0.13M.10')
+    expect(videoCodecParameter({ type: 'video', codec: 'vp9', bit_depth: 10 })).toBe('vp09.02.10.10')
+    expect(videoCodecParameter({ type: 'video', codec: 'h264', profile: 'High 10' })).toBe('avc1.6e0028')
+    expect(videoCodecParameter({ type: 'video', codec: 'h264', width: 3840, height: 2160 })).toBe('avc1.640033')
+
+    const uhdSources = [
+      {
+        id: 'uhd',
+        name: '4K HDR 原盘',
+        container: 'mkv',
+        size: 16 * 1024 * 1024 * 1024,
+        bitrate: 42_000_000,
+        direct_stream_source_id: 'uhd_fmp4',
+        compatible_source_id: 'uhd_auto',
+        streams: [
+          {
+            type: 'video',
+            codec: 'hevc',
+            profile: 'Main 10',
+            bit_depth: 10,
+            frame_rate: 23.976,
+            width: 3840,
+            height: 2160,
+            video_range: 'PQ',
+          },
+          { type: 'audio', codec: 'eac3', channels: 6, channel_layout: '5.1', is_default: true },
+        ],
+      },
+      { id: 'uhd_fmp4', name: '原画直通 (fMP4) · AAC 音频', container: 'hls' },
+      { id: 'uhd_auto', name: '自适应 · 480p / 720p', container: 'hls' },
+    ]
+
+    const origMediaCapabilities = Object.getOwnPropertyDescriptor(navigator, 'mediaCapabilities')
+    const origGetQuality = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'getVideoPlaybackQuality')
+    let powerEfficient = true
+    const decodingInfo = vi.fn(async ({ video }: { video?: { contentType?: string } }) => ({
+      supported: true,
+      smooth: true,
+      powerEfficient: video?.contentType?.includes('hvc1.2.4.L153.B0') ? powerEfficient : true,
+    }))
+    Object.defineProperty(navigator, 'mediaCapabilities', {
+      configurable: true,
+      value: { decodingInfo },
+    })
+    Object.defineProperty(HTMLVideoElement.prototype, 'getVideoPlaybackQuality', {
+      configurable: true,
+      value: () => ({ totalVideoFrames: 480, droppedVideoFrames: 1 }),
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(type =>
+      type.includes('mpegurl') ? 'maybe' : '',
+    )
+    vi.stubGlobal('MediaError', { MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4, MEDIA_ERR_NETWORK: 2 })
+
+    try {
+      // GPU 支持硬解时优选 fMP4 直通；仅支持软解时自动降级到服务端自适应转码，避免 4K HDR 软解卡顿。
+      expect(await resolveOptimalLocalSource(uhdSources)).toBe('uhd_fmp4')
+      powerEfficient = false
+      expect(await resolveOptimalLocalSource(uhdSources)).toBe('uhd_auto')
+      powerEfficient = true
+
+      calls.post.mockResolvedValue({ reported: true })
+      let sessions = 0
+      calls.get.mockImplementation((url: string, { params }: { params?: Record<string, string> } = {}) => {
+        if (url.endsWith('/detail')) {
+          return {
+            item_id: 'uhd-film',
+            item_type: 'Movie',
+            title: '奥本海默',
+            year: 2023,
+            media_sources: uhdSources,
+          }
+        }
+        const sourceId = params?.media_source_id ?? 'uhd'
+        return {
+          content_url: `/api/v1/mediaserver/stream?server=MoviePilot+Local&itemid=uhd-film&media_source_id=${sourceId}`,
+          media_source_id: sourceId,
+          play_session_id: `uhd-ps-${++sessions}`,
+          duration_ms: 180_000,
+        }
+      })
+
+      const { container } = await renderWithProviders(PlayerPage, {
+        initialRoute: '/media-library/play?item=uhd-film',
+      })
+      const video = container.querySelector('video')!
+      await waitFor(() => expect(new URL(video.src).searchParams.get('media_source_id')).toBe('uhd_fmp4'))
+
+      await fireEvent.loadedMetadata(video)
+      await fireEvent.playing(video)
+      expect(calls.post).toHaveBeenCalledWith(
+        'mediaserver/progress',
+        expect.objectContaining({
+          state: 'started',
+          media_source_id: 'uhd_fmp4',
+          play_method: 'DirectStream',
+        }),
+        expect.anything(),
+      )
+
+      await fireEvent.click(screen.getByRole('button', { name: '播放信息' }))
+      expect(await screen.findByText('原画直通 (fMP4)')).toBeTruthy()
+      expect(await screen.findByText('GPU 硬件解码')).toBeTruthy()
+      expect(screen.getByText('3840 × 2160')).toBeTruthy()
+      expect(screen.getByText(/HEVC · PQ/u)).toBeTruthy()
+      expect(screen.getByText('已渲染 480 帧 · 掉帧 1')).toBeTruthy()
+
+      // 若运行期硬件解码器异常报错，自动平滑降级到自适应 H.264 转码流并保留播放位置。
+      video.currentTime = 42
+      Object.defineProperty(video, 'error', { configurable: true, value: { code: 3 } })
+      await fireEvent.error(video)
+      await waitFor(() => expect(new URL(video.src).searchParams.get('media_source_id')).toBe('uhd_auto'))
+      await fireEvent.loadedMetadata(video)
+      expect(video.currentTime).toBe(42)
+    } finally {
+      vi.unstubAllGlobals()
+      if (origMediaCapabilities) Object.defineProperty(navigator, 'mediaCapabilities', origMediaCapabilities)
+      else delete (navigator as { mediaCapabilities?: unknown }).mediaCapabilities
+      if (origGetQuality) {
+        Object.defineProperty(HTMLVideoElement.prototype, 'getVideoPlaybackQuality', origGetQuality)
+      } else {
+        delete (HTMLVideoElement.prototype as { getVideoPlaybackQuality?: unknown }).getVideoPlaybackQuality
+      }
+    }
   })
 })

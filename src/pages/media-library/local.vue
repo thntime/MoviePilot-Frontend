@@ -3,13 +3,18 @@ import api from '@/api'
 import { getApiErrorMessage } from '@/api/client'
 import { listMediaServerClients } from '@/api/mediaServer'
 import AppFilterBar from '@/components/filter/AppFilterBar.vue'
-import LocalAudioMiniPlayer, { type MiniAudioTrack } from '@/components/LocalAudioMiniPlayer.vue'
 import LocalLibraryCard, { type LocalLibraryCardItem } from '@/components/cards/LocalLibraryCard.vue'
 import MediaArtworkPlaceholder, { type ArtworkPlaceholderKind } from '@/components/MediaArtworkPlaceholder.vue'
 import ProgressiveCardGrid from '@/components/misc/ProgressiveCardGrid.vue'
 import { useTheme } from 'vuetify'
 import { isMobilePlatform } from '@/@core/utils'
 import { useDynamicHeaderTab } from '@/composables/useDynamicHeaderTab'
+import {
+  pauseGlobalAudioPlayer,
+  playGlobalAudioTrack,
+  useGlobalAudioPlayer,
+  type MiniAudioTrack,
+} from '@/composables/useGlobalAudioPlayer'
 import { useLocalWatchRefresh } from '@/composables/useLocalWatchRefresh'
 import { usePosterCardLayout } from '@/composables/usePosterCardLayout'
 import { usePWA } from '@/composables/usePWA'
@@ -24,8 +29,11 @@ import {
   formatMediaServerName,
   formatVideoResolution,
   formatVideoResolutionTier,
+  isDirectStreamSource,
   localScanTitle,
   localSourceChoices,
+  resolveBaseMediaSource,
+  resolveOptimalLocalSource,
   setLocalLibraryVisible,
   LOCAL_SERVER,
   librarySelection,
@@ -39,6 +47,9 @@ interface MediaStream {
   index?: number
   type: 'video' | 'audio' | 'subtitle' | 'unknown'
   codec?: string
+  profile?: string
+  bit_depth?: number
+  frame_rate?: number
   language?: string
   title?: string
   display_title?: string
@@ -59,6 +70,8 @@ interface MediaSource {
   id: string
   /** 同一原画对应的自适应版本，由服务端按存储权限提供。 */
   compatible_source_id?: string
+  /** 同一原画对应的 fMP4 原画直通版本，保留原视频码流供客户端硬件解码。 */
+  direct_stream_source_id?: string
   name?: string
   container?: string
   size?: number
@@ -275,12 +288,13 @@ const siblingTotal = ref(0)
 const siblingHasMore = ref(false)
 const siblingEpisodeStripRef = ref<HTMLElement | null>(null)
 
-// 迷你音乐播放组件状态（音乐专辑与单曲在页内直接播放，不弹全屏视频窗）
-const miniAudioRef = ref<{ togglePlay: () => void } | null>(null)
-const audioQueue = ref<MiniAudioTrack[]>([])
-const audioCurrentId = ref('')
-const audioFallbackCover = ref('')
-const audioPlaying = ref(false)
+// 全局浮动音乐播放状态（切页与离开详情后仍继续播放并保留悬浮控制条）
+const { playing: audioPlaying, isCurrentTrack: isCurrentGlobalAudioTrack } = useGlobalAudioPlayer()
+
+/** 判断曲目是否为当前服务器下正在全局播放条中激活的曲目。 */
+function isActiveAudioTrack(itemId?: string): boolean {
+  return Boolean(itemId) && isCurrentGlobalAudioTrack(itemId!, activeServer.value)
+}
 
 const busy = ref(false)
 const loadingMore = ref(false)
@@ -489,6 +503,10 @@ const isSeriesView = computed(() => parent.value?.item_type === 'Series')
 const isSeasonView = computed(() => parent.value?.item_type === 'Season')
 const isAlbumView = computed(() => parent.value?.item_type === 'MusicAlbum')
 const isAudioDetail = computed(() => detail.value?.item_type === 'Audio')
+/** 音乐专辑与单曲详情无观看语义，隐藏标记已看/未看按钮及观看状态规格项。 */
+const isMusicDetail = computed(
+  () => isAlbumView.value || isAudioDetail.value || currentItem.value?.item_type === 'MusicArtist',
+)
 const isEpisodeLandscapeHero = computed(
   () => detail.value?.item_type === 'Episode' && Boolean(detail.value.thumb || detail.value.backdrop),
 )
@@ -517,7 +535,6 @@ const detailHeaderTitle = computed(() => {
   if (series && title && !title.includes(series)) return `${series} · ${title}`
   return target?.title
 })
-const hasMiniAudio = computed(() => audioQueue.value.length > 0 && Boolean(audioCurrentId.value))
 
 useNativePageHeader({
   title: () => (isDetailView.value ? detailHeaderTitle.value : undefined),
@@ -688,9 +705,14 @@ const nextPlayableItem = computed(() => {
   return unwatched ?? pool[0]
 })
 
-const videoStream = computed(() => (activeSource.value?.streams ?? []).find(s => s.type === 'video'))
-const audioStreams = computed(() => (activeSource.value?.streams ?? []).filter(s => s.type === 'audio'))
-const subtitleStreams = computed(() => (activeSource.value?.streams ?? []).filter(s => s.type === 'subtitle'))
+const specSource = computed(() =>
+  isDirectStreamSource(activeSource.value, sources.value)
+    ? (resolveBaseMediaSource(sources.value, activeSource.value) ?? activeSource.value)
+    : activeSource.value,
+)
+const videoStream = computed(() => (specSource.value?.streams ?? []).find(s => s.type === 'video'))
+const audioStreams = computed(() => (specSource.value?.streams ?? []).filter(s => s.type === 'audio'))
+const subtitleStreams = computed(() => (specSource.value?.streams ?? []).filter(s => s.type === 'subtitle'))
 const activeFolderName = computed(() => folders.value.find(row => row.id === selected.value)?.name || '')
 
 /** 格式化码率为易读单位；若未探测到流码率则结合体积与时长估算平均码率。 */
@@ -830,18 +852,20 @@ const mediaSpecGridItems = computed(() => {
       mono: true,
     })
   }
-  const progressPercent = item.played_percentage ? Math.min(100, Math.round(item.played_percentage)) : 0
-  const watchStatusText = item.played
-    ? t('localLibrary.played')
-    : progressPercent >= 1
-      ? `${progressPercent}%`
-      : t('localLibrary.unplayed')
-  rows.push({
-    icon: item.played ? 'mdi-check-circle-outline' : 'mdi-eye-outline',
-    label: t('localLibrary.watchStatus'),
-    value: watchStatusText,
-    mono: true,
-  })
+  if (!isAudioDetail.value) {
+    const progressPercent = item.played_percentage ? Math.min(100, Math.round(item.played_percentage)) : 0
+    const watchStatusText = item.played
+      ? t('localLibrary.played')
+      : progressPercent >= 1
+        ? `${progressPercent}%`
+        : t('localLibrary.unplayed')
+    rows.push({
+      icon: item.played ? 'mdi-check-circle-outline' : 'mdi-eye-outline',
+      label: t('localLibrary.watchStatus'),
+      value: watchStatusText,
+      mono: true,
+    })
+  }
   if (activeFolderName.value) {
     rows.push({
       icon: 'mdi-folder-play-outline',
@@ -1047,12 +1071,8 @@ function openSeriesParent(kind: 'Series' | 'Season') {
   openItem({ item_id: itemId, item_type: kind, title })
 }
 
-/** 将音乐条目转为迷你播放器曲目结构并直接开始播放。 */
+/** 将音乐条目提交给全局浮动音乐播放器并立即开始播放（重复点击当前曲目时切换播放/暂停）。 */
 function playInMiniAudio(track: LocalLibraryCardItem, queueSource?: LocalLibraryCardItem[], fallbackCover?: string) {
-  if (audioCurrentId.value === track.item_id && miniAudioRef.value) {
-    miniAudioRef.value.togglePlay()
-    return
-  }
   const list = (queueSource && queueSource.length > 0 ? queueSource : [track]).map<MiniAudioTrack>(row => ({
     item_id: row.item_id,
     title: row.title,
@@ -1062,21 +1082,31 @@ function playInMiniAudio(track: LocalLibraryCardItem, queueSource?: LocalLibrary
     poster: row.poster || row.image,
     thumb: row.thumb,
     duration_ms: row.duration_ms,
+    server: activeServer.value,
+    use_cookies: Boolean(row.use_cookies),
   }))
-  audioQueue.value = list
-  audioFallbackCover.value = fallbackCover || track.poster || parent.value?.poster || ''
-  audioCurrentId.value = track.item_id
-}
-
-/** 关闭迷你播放器并清空当前曲目和播放队列。 */
-function closeMiniAudio() {
-  audioQueue.value = []
-  audioCurrentId.value = ''
-  audioPlaying.value = false
+  const current = list.find(row => row.item_id === track.item_id) ?? {
+    item_id: track.item_id,
+    title: track.title,
+    artist: track.artist || track.subtitle,
+    subtitle: track.subtitle,
+    album: track.album || (isAlbumView.value ? parent.value?.title : undefined),
+    poster: track.poster || track.image,
+    thumb: track.thumb,
+    duration_ms: track.duration_ms,
+    server: activeServer.value,
+    use_cookies: Boolean(track.use_cookies),
+  }
+  playGlobalAudioTrack(current, list, {
+    fallbackCover: fallbackCover || track.poster || track.image || parent.value?.poster || parent.value?.image || '',
+    fallbackUseCookies: Boolean(track.use_cookies ?? parent.value?.use_cookies),
+    server: activeServer.value,
+  })
 }
 
 /** 在新窗口打开独立全屏影院播放器（影视）；移动端在当前标签页打开，被浏览器拦截时也回退当前窗口。 */
 function launchPlayerWindow(itemId: string, sourceId?: string) {
+  pauseGlobalAudioPlayer()
   const query: Record<string, string> = { item: itemId }
   if (sourceId) query.source = sourceId
   if (selected.value) query.library = selected.value
@@ -1567,8 +1597,16 @@ async function load(append = false, startOffset = 0, move = false) {
         const item = await api.get<Item>('mediaserver/detail', { params: { server, itemid } })
         if (sequence !== id) return
         if (['Movie', 'Episode', 'Audio'].includes(item.item_type)) {
-          source.value = defaultLocalSource(item.media_sources)
+          const initialSource = defaultLocalSource(item.media_sources)
+          source.value = initialSource
           detail.value = item
+          if (item.item_type !== 'Audio' && (item.media_sources?.length ?? 0) > 1) {
+            void resolveOptimalLocalSource(item.media_sources).then(optimal => {
+              if (sequence === id && source.value === initialSource && optimal) {
+                source.value = optimal
+              }
+            })
+          }
           if (item.item_type === 'Episode' && item.season_id) {
             const initialPage =
               typeof item.episode_number === 'number' && item.episode_number > 0
@@ -1927,7 +1965,6 @@ onBeforeUnmount(() => {
     class="local-library-page"
     :class="{
       'local-library-page--detail': isDetailView,
-      'local-library-page--with-audio': hasMiniAudio,
     }"
   >
     <!-- ==================== 根视图：与订阅/探索一致的多 Tab VWindow 结构 ==================== -->
@@ -2261,7 +2298,7 @@ onBeforeUnmount(() => {
                       :column-width="columnWidth"
                       variant="poster"
                       :server="activeServer"
-                      :active="row.item_id === audioCurrentId"
+                      :active="isActiveAudioTrack(row.item_id)"
                       @open="(entry, width) => openItem(entry, false, width)"
                       @play="
                         playInMiniAudio(
@@ -2473,7 +2510,7 @@ onBeforeUnmount(() => {
                 <template #prepend>
                   <VIcon
                     :icon="
-                      isAudioDetail && audioCurrentId === detail.item_id && audioPlaying ? 'mdi-pause' : 'mdi-play'
+                      isAudioDetail && isActiveAudioTrack(detail.item_id) && audioPlaying ? 'mdi-pause' : 'mdi-play'
                     "
                   />
                 </template>
@@ -2493,7 +2530,7 @@ onBeforeUnmount(() => {
                 {{ formatHeroPlayLabel(nextPlayableItem) }}
               </VBtn>
 
-              <div class="ll-media-action-secondary">
+              <div class="ll-media-action-secondary" :class="{ 'll-media-action-secondary--single': isMusicDetail }">
                 <VBtn
                   class="ll-media-action-btn"
                   :disabled="writing"
@@ -2508,6 +2545,7 @@ onBeforeUnmount(() => {
                   {{ currentItem.favorite ? t('localLibrary.unfavorite') : t('localLibrary.favorite') }}
                 </VBtn>
                 <VBtn
+                  v-if="!isMusicDetail"
                   class="ll-media-action-btn"
                   :disabled="writing"
                   :color="currentItem.played ? 'success' : 'info'"
@@ -2879,13 +2917,13 @@ onBeforeUnmount(() => {
                   role="button"
                   tabindex="0"
                   class="ll-track-row"
-                  :class="{ 'is-active': track.item_id === audioCurrentId }"
+                  :class="{ 'is-active': isActiveAudioTrack(track.item_id) }"
                   @click="playMediaItem(track)"
                   @keydown.enter.prevent="playMediaItem(track)"
                 >
                   <div class="ll-track-row__index num">
                     <VIcon
-                      v-if="track.item_id === audioCurrentId && audioPlaying"
+                      v-if="isActiveAudioTrack(track.item_id) && audioPlaying"
                       icon="mdi-volume-high"
                       size="16"
                       class="ll-track-row__playing-icon"
@@ -2908,8 +2946,8 @@ onBeforeUnmount(() => {
                       {{ formatTrackDuration(track.duration_ms) }}
                     </span>
                     <VBtn
-                      :icon="track.item_id === audioCurrentId && audioPlaying ? 'mdi-pause-circle' : 'mdi-play-circle'"
-                      :color="track.item_id === audioCurrentId ? 'primary' : undefined"
+                      :icon="isActiveAudioTrack(track.item_id) && audioPlaying ? 'mdi-pause-circle' : 'mdi-play-circle'"
+                      :color="isActiveAudioTrack(track.item_id) ? 'primary' : undefined"
                       variant="text"
                       size="small"
                       :aria-label="`${t('localLibrary.play')} ${track.title}`"
@@ -3013,18 +3051,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 页内紧凑音乐播放组件（播放专辑或单曲时浮现，不离开当前浏览页） -->
-    <LocalAudioMiniPlayer
-      v-if="hasMiniAudio"
-      ref="miniAudioRef"
-      :queue="audioQueue"
-      :current-id="audioCurrentId"
-      :fallback-cover="audioFallbackCover"
-      @update:current-id="id => (audioCurrentId = id)"
-      @update:playing="state => (audioPlaying = state)"
-      @close="closeMiniAudio"
-    />
-
     <!-- 与探索/订阅一致的全局回到顶部悬浮按钮 -->
     <Teleport v-if="isPageActive && route.path === base" to="body">
       <VScrollToTopBtn />
@@ -3044,10 +3070,6 @@ onBeforeUnmount(() => {
 
 .local-library-page--detail {
   padding-block-end: 0;
-}
-
-.local-library-page--with-audio {
-  padding-block-end: calc(6rem + var(--mp-bottom-clearance, 0px));
 }
 
 .ll-tab-content {
@@ -3873,6 +3895,10 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--media-action-gap);
+}
+
+.ll-media-action-secondary--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* 标语与简介：对齐 MediaDetailView.vue 的无框排布与玻璃主题自动衬底 */
